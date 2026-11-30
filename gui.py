@@ -418,7 +418,7 @@ class App:
             if isinstance(bypass_all, bool):
                 self.bypass_all_var.set(bypass_all)
 
-        except (OSError, json.JSONDecodeError, ValueError) as e:
+        except (OSError, json.JSONDecodeError, ValueError, TypeError) as e:
             self.log(f"⚠ Ошибка загрузки настроек: {e}")
 
     def _save_settings(self):
@@ -1207,204 +1207,256 @@ class App:
         self.thread = None
         self._reset_ui()
 
-    def run_diagnostics(self):
-        """Запускает окно диагностики с проверкой WinDivert и DNS."""
-        import subprocess
+    def _run_test(self, title, geometry, worker):
+        """Общая инфраструктура окна и запуска фонового теста."""
+        if self._test_running:
+            messagebox.showinfo("Тест", "Другой тест уже выполняется.")
+            return
 
+        if self.thread is not None:
+            messagebox.showinfo("Тест", "Сначала остановите обход.")
+            return
+
+        state = {"is_closed": False}
         win = tk.Toplevel(self.root)
-        win.title("Диагностика PY-DPI")
-        win.geometry(UI.diag_window_size)
+        win.title(title)
+        win.geometry(geometry)
         self._center_window(win)
         win.transient(self.root)
         win.grab_set()
-
-        # Флаг закрытия окна
-        state = {"is_closed": False}
-
-        def on_close():
-            state["is_closed"] = True
-            win.destroy()
-
-        win.protocol("WM_DELETE_WINDOW", on_close)
-
-        bg_color = self.root.cget("bg")
-        win.configure(bg=bg_color)
+        win.configure(bg=self.root.cget("bg"))
 
         frame = ttk.Frame(win, padding=10)
         frame.pack(fill=tk.BOTH, expand=True)
 
-        txt = scrolledtext.ScrolledText(frame, wrap=tk.WORD, font=UI.log_font, state=tk.DISABLED)
+        txt = scrolledtext.ScrolledText(
+            frame, wrap=tk.WORD, font=UI.log_font, state=tk.DISABLED
+        )
         txt.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
-
         txt.tag_config("ok", foreground="#2ecc71")
         txt.tag_config("err", foreground="#e74c3c")
         txt.tag_config("warn", foreground="#f39c12")
         txt.tag_config("info", foreground="#3498db")
 
-        # Безопасная запись в лог
-        def _log(msg, tag=None):
+        def on_close():
+            state["is_closed"] = True
+            try:
+                win.destroy()
+            except tk.TclError:
+                pass
+
+        win.protocol("WM_DELETE_WINDOW", on_close)
+
+        def log(msg, tag=None):
             if state["is_closed"]:
                 return
             try:
-                win.after(0, lambda: _insert_log(msg, tag))
+                win.after(0, lambda: insert_log(msg, tag))
             except tk.TclError:
                 pass
-            
-        def _insert_log(msg, tag):
+
+        def insert_log(msg, tag):
             if state["is_closed"]:
                 return
             try:
                 txt.config(state=tk.NORMAL)
-                if tag:
-                    txt.insert(tk.END, msg + "\n", tag)
-                else:
-                    txt.insert(tk.END, msg + "\n")
+                txt.insert(tk.END, msg + "\n", tag or ())
                 txt.see(tk.END)
                 txt.config(state=tk.DISABLED)
             except tk.TclError:
                 pass
 
-        # Создаем кнопку закрытия 
-        btn_close = ttk.Button(frame, text="Пожалуйста, подождите...", state=tk.DISABLED)
+        btn_close = ttk.Button(
+            frame, text="Пожалуйста, подождите...", state=tk.DISABLED
+        )
         btn_close.pack()
 
         self._test_running = True
         self.start_btn.config(state=tk.DISABLED)
 
-        def _finish_test():
-            """Разблокирует кнопку закрытия."""
-            if state["is_closed"]:
-                return
-            btn_close.config(state=tk.NORMAL, text="Закрыть", command=on_close)
-
+        def finish_test():
+            # Состояние сбрасывается даже если окно уже закрыто.
             self._test_running = False
-            if self.thread is None:
-                self.start_btn.config(state=tk.NORMAL)
-
-        def worker():
-            _log("=== Запуск диагностики ===", "info")
-            
-            # Шаг 1: Права
-            _log("Шаг 1: Проверка прав администратора...")
-            if state["is_closed"]: return
-            if is_admin():
-                _log("✅ Права администратора: ДА", "ok")
-            else:
-                _log("❌ Права администратора: НЕТ", "err")
-                _log("   Запустите программу от имени администратора!", "warn")
-                win.after(0, _finish_test)
-                return
-
-            # Шаг 2: pydivert
-            _log("\nШаг 2: Проверка библиотеки pydivert...")
-            if state["is_closed"]: return
-            if pydivert is None:
-                _log("❌ pydivert НЕ УСТАНОВЛЕН", "err")
-                _log("   Выполните: pip install pydivert", "warn")
-                win.after(0, _finish_test)
-                return
-            else:
-                _log("✅ pydivert: OK", "ok")
-
-            # Шаг 3: DNS
-            _log("\nШаг 3: Проверка подмены DNS...")
-            if state["is_closed"]: return
-            bad_dns = []
-            sample = DNS_CHECK_DOMAINS
-            resolved = 0
-            for d in sample:
-                if state["is_closed"]: return
+            if not state["is_closed"]:
                 try:
-                    ip = socket.gethostbyname(d)
-                    resolved += 1
-                    if _ip_is_local(ip, True):
-                        bad_dns.append((d, ip))
-                except Exception:
+                    btn_close.config(
+                        state=tk.NORMAL, text="Закрыть", command=on_close
+                    )
+                except tk.TclError:
                     pass
-            
-            if bad_dns:
-                for d, ip in bad_dns:
-                    _log(f"⚠ {d} -> {ip} (похоже на подмену DNS)", "warn")
-                _log("⚠ Смените DNS на 8.8.8.8 или 1.1.1.1", "warn")
-            elif resolved == 0:
-                _log("⚠ Не удалось разрешить ни один домен (проверьте интернет)", "warn")
-            else:
-                _log(f"✅ DNS работает нормально ({resolved}/{len(sample)})", "ok")
+            if self.thread is None:
+                try:
+                    self.start_btn.config(state=tk.NORMAL)
+                except tk.TclError:
+                    pass
 
-            _log("\nШаг 3.5: Проверка брандмауэра Windows...")
-            if state["is_closed"]: return
+        def run_worker():
+            child_thread = None
             try:
-                # Вызываем системную утилиту netsh и читаем ответ
-                res = subprocess.run(
-                    ['netsh', 'advfirewall', 'show', 'allprofiles'],
-                    capture_output=True,
-                    text=True,
-                    encoding='cp866',
-                    errors='ignore',
-                    creationflags=subprocess.CREATE_NO_WINDOW,
-                    check=False,
-                )    
+                child_thread = worker(log, state, win)
+            except Exception as exc:
+                log(f"❌ Ошибка выполнения теста: {exc}", "err")
 
-                out = res.stdout.upper()
-                
-                # Проверяем, есть ли в ответе "ON" (англ) или "ВКЛ" (рус)
-                if "ON" in out or "ВКЛ" in out:
-                    _log("⚠ Брандмауэр Windows включен.", "warn")
-                    _log("   Если обход не работает, разрешите Python и PY-DPI в брандмауэре.", "info")
-                else:
-                    _log("✅ Брандмауэр Windows выключен (или не блокирует).", "ok")
-            except Exception as e:
-                _log(f"ℹ Не удалось проверить брандмауэр: {e}", "info")
-
-            # Шаг 4: WinDivert
-            _log(f"\nШаг 4: Тест драйвера WinDivert ({CONFIG.test_duration_s} сек)...")
-            if state["is_closed"]: return
-            
-            stop_ev = threading.Event()
-            
-            def check_closed():
-                if state["is_closed"]:
-                    stop_ev.set()
-                else:
-                    try: win.after(100, check_closed)
-                    except tk.TclError: pass
-            
-            win.after(100, check_closed)
-
-            w = None
-            recv_q = queue.Queue(maxsize=RT.packet_queue_maxsize)
-            n = 0
-            
-            try:
-                w = pydivert.WinDivert(CONFIG.windivert_test_filter)
-                w.open()
-            except Exception as e:
-                _log(f"❌ Ошибка открытия WinDivert: {e}", "err")
-                win.after(0, _finish_test)
-                return
-            
-            _log("Драйвер открыт. Пересылаю пакеты...", "info")
-            
-            def receiver():
-                while not stop_ev.is_set():
+            def wait_for_child():
+                if child_thread is not None and child_thread.is_alive():
                     try:
-                        p = w.recv()
+                        self.root.after(250, wait_for_child)
+                    except tk.TclError:
+                        # Не разблокируем повторный запуск, пока дочерний поток жив.
+                        return
+                    return
+                finish_test()
+
+            try:
+                self.root.after(0, wait_for_child)
+            except tk.TclError:
+                # Главное окно уничтожено; состояние GUI больше не актуально.
+                self._test_running = False
+
+        threading.Thread(target=run_worker, daemon=True).start()
+
+    def run_diagnostics(self):
+        """Запускает диагностику. Кнопка остаётся отдельной."""
+        self._run_test(
+            "Диагностика PY-DPI", UI.diag_window_size, self._diagnostics_worker
+        )
+
+    def run_auto_test(self):
+        """Запускает авто-подбор. Кнопка остаётся отдельной."""
+        if not is_admin():
+            messagebox.showerror("Ошибка", "Нужны права администратора.")
+            return
+        self._run_test(
+            "Авто-подбор режима", UI.auto_window_size, self._auto_test_worker
+        )
+
+    def _diagnostics_worker(self, log, state, win):
+        import subprocess
+
+        log("=== Запуск диагностики ===", "info")
+
+        # Шаг 1: Права
+        log("Шаг 1: Проверка прав администратора...")
+        if state["is_closed"]: return
+        if is_admin():
+            log("✅ Права администратора: ДА", "ok")
+        else:
+            log("❌ Права администратора: НЕТ", "err")
+            log("   Запустите программу от имени администратора!", "warn")
+            return
+
+        # Шаг 2: pydivert
+        log("\nШаг 2: Проверка библиотеки pydivert...")
+        if state["is_closed"]: return
+        if pydivert is None:
+            log("❌ pydivert НЕ УСТАНОВЛЕН", "err")
+            log("   Выполните: pip install pydivert", "warn")
+            return
+        else:
+            log("✅ pydivert: OK", "ok")
+
+        # Шаг 3: DNS
+        log("\nШаг 3: Проверка подмены DNS...")
+        if state["is_closed"]: return
+        bad_dns = []
+        sample = DNS_CHECK_DOMAINS
+        resolved = 0
+        for d in sample:
+            if state["is_closed"]: return
+            try:
+                ip = socket.gethostbyname(d)
+                resolved += 1
+                if _ip_is_local(ip, True):
+                    bad_dns.append((d, ip))
+            except Exception:
+                pass
+
+        if bad_dns:
+            for d, ip in bad_dns:
+                log(f"⚠ {d} -> {ip} (похоже на подмену DNS)", "warn")
+            log("⚠ Смените DNS на 8.8.8.8 или 1.1.1.1", "warn")
+        elif resolved == 0:
+            log("⚠ Не удалось разрешить ни один домен (проверьте интернет)", "warn")
+        else:
+            log(f"✅ DNS работает нормально ({resolved}/{len(sample)})", "ok")
+
+        log("\nШаг 3.5: Проверка брандмауэра Windows...")
+        if state["is_closed"]: return
+        try:
+            # Вызываем системную утилиту netsh и читаем ответ
+            res = subprocess.run(
+                ['netsh', 'advfirewall', 'show', 'allprofiles'],
+                capture_output=True,
+                text=True,
+                encoding='cp866',
+                errors='ignore',
+                creationflags=subprocess.CREATE_NO_WINDOW,
+                check=False,
+            )    
+
+            out = res.stdout.upper()
+
+            # Проверяем, есть ли в ответе "ON" (англ) или "ВКЛ" (рус)
+            if "ON" in out or "ВКЛ" in out:
+                log("⚠ Брандмауэр Windows включен.", "warn")
+                log("   Если обход не работает, разрешите Python и PY-DPI в брандмауэре.", "info")
+            else:
+                log("✅ Брандмауэр Windows выключен (или не блокирует).", "ok")
+        except Exception as e:
+            log(f"ℹ Не удалось проверить брандмауэр: {e}", "info")
+
+        # Шаг 4: WinDivert
+        log(f"\nШаг 4: Тест драйвера WinDivert ({CONFIG.test_duration_s} сек)...")
+        if state["is_closed"]: return
+
+        stop_ev = threading.Event()
+
+        def check_closed():
+            if state["is_closed"]:
+                stop_ev.set()
+            else:
+                try: win.after(100, check_closed)
+                except tk.TclError: pass
+
+        win.after(100, check_closed)
+
+        w = None
+        recv_q = queue.Queue(maxsize=RT.packet_queue_maxsize)
+        n = 0
+
+        try:
+            w = pydivert.WinDivert(CONFIG.windivert_test_filter)
+            w.open()
+        except Exception as e:
+            log(f"❌ Ошибка открытия WinDivert: {e}", "err")
+            return
+
+        log("Драйвер открыт. Пересылаю пакеты...", "info")
+
+        def receiver():
+            while not stop_ev.is_set():
+                try:
+                    p = w.recv()
+                except OSError:
+                    return
+
+                try:
+                    recv_q.put(p, timeout=0.3)
+                except queue.Full:
+                    try:
+                        w.send(p)
                     except OSError:
                         return
 
-                    try:
-                        recv_q.put(p, timeout=0.3)
-                    except queue.Full:
-                        try:
-                            w.send(p)
-                        except OSError:
-                            return
+        rt = threading.Thread(target=receiver, daemon=True)
+        rt.start()
 
-            rt = threading.Thread(target=receiver, daemon=True)
-            rt.start()
-
+        try:
             t0 = time.time()
-            while time.time() - t0 < CONFIG.test_duration_s and not stop_ev.is_set():
+            while (
+                time.time() - t0 < CONFIG.test_duration_s
+                and not stop_ev.is_set()
+            ):
                 try:
                     p = recv_q.get(timeout=0.2)
                     w.send(p)
@@ -1414,9 +1466,7 @@ class App:
                 except OSError:
                     break
 
-            stop_ev.set()
-            
-            # Дренаж
+            # Дренаж очереди
             while True:
                 try:
                     p = recv_q.get_nowait()
@@ -1428,178 +1478,104 @@ class App:
                     n += 1
                 except OSError:
                     break
-            
+
+        finally:
+            stop_ev.set()
+
             try:
                 w.close()
             except OSError as e:
-                _log(f"Не удалось закрыть соединение: {e}", "warn")
-            
-            if not state["is_closed"]:
-                if n > 0:
-                    _log(f"✅ Тест пройден: успешно переслано {n} пакетов", "ok")
-                else:
-                    _log("⚠ Тест завершен, но переслано 0 пакетов. Нет трафика?", "warn")
-                _log("\n=== Диагностика завершена ===", "info")
-                
-                # Разблокируем кнопку
-                win.after(0, _finish_test)
+                log(f"Не удалось закрыть соединение: {e}", "warn")
 
-        # Запускаем поток
-        threading.Thread(target=worker, daemon=True).start()
+            rt.join(timeout=2)
 
-    def run_auto_test(self):
-        """Открывает окно авто-подбора режима."""
+        if rt.is_alive():
+            log("⚠ Поток приёма пакетов ещё не завершился.", "warn")
+
+        if not state["is_closed"]:
+            if n > 0:
+                log(f"✅ Тест пройден: успешно переслано {n} пакетов", "ok")
+            else:
+                log("⚠ Тест завершен, но переслано 0 пакетов. Нет трафика?", "warn")
+            log("\n=== Диагностика завершена ===", "info")
+
+        return rt
+
+    def _auto_test_worker(self, log, state, win):
         import ssl
 
-        if self.thread is not None:
-            messagebox.showinfo("Авто-тест", "Сначала остановите обход.")
-            return
-            
-        if not is_admin():
-            messagebox.showerror("Ошибка", "Нужны права администратора.")
-            return
+        log("=== Запуск авто-подбора ===", "info")
+        log("⚠ Не используйте браузер во время теста\n", "warn")
 
-        # Создаем отдельное окно
-        win = tk.Toplevel(self.root)
-        win.title("Авто-подбор режима")
-        win.geometry(UI.auto_window_size)
-        win.transient(self.root)
-        win.grab_set()
-        self._center_window(win) # Центрируем (метод мы добавляли ранее)
+        modes_to_test = AUTO_TEST_MODES
+        results = {}
+        target_host = AUTO_TEST_HOST
+        test_domains = [AUTO_TEST_HOST] + AUTO_TEST_CDN_DOMAINS
 
-        bg_color = self.root.cget("bg")
-        win.configure(bg=bg_color)
+        start_mode = modes_to_test[0]
+        cfg = replace(CONFIG, split_pos=self.split_var.get())
+        engine = DpiBypass(
+            domains=test_domains, 
+            mode=start_mode, 
+            log_cb=lambda x: None, # Отключаем логи движка
+            config=cfg
+        )
 
-        # Флаг закрытия окна
-        state = {"is_closed": False}
+        t = threading.Thread(target=engine.run, daemon=True)
+        t.start()
 
-        def on_close():
-            state["is_closed"] = True
-            win.destroy()
+        log("Инициализация драйвера WinDivert...")
+        time.sleep(AUTO_TEST_INIT_DELAY)
 
-        win.protocol("WM_DELETE_WINDOW", on_close)
+        try:
+            for mode in modes_to_test:
+                if state["is_closed"]: break
 
-        frame = ttk.Frame(win, padding=10)
-        frame.pack(fill=tk.BOTH, expand=True)
+                log(f"\nТестирую режим: {mode}...")
+                engine.mode = mode # МЕНЯЕМ РЕЖИМ НА ЛЕТУ
+                time.sleep(AUTO_TEST_SWITCH_DELAY)
 
-        txt = scrolledtext.ScrolledText(frame, wrap=tk.WORD, font=UI.log_font, state=tk.DISABLED)
-        txt.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
+                success = False
+                elapsed = 99.0
 
-        txt.tag_config("ok", foreground="#2ecc71")
-        txt.tag_config("err", foreground="#e74c3c")
-        txt.tag_config("warn", foreground="#f39c12")
-        txt.tag_config("info", foreground="#3498db")
-
-        def _log(msg, tag=None):
-            if state["is_closed"]: return
-            try:
-                win.after(0, lambda: _insert_log(msg, tag))
-            except tk.TclError:
-                pass
-            
-        def _insert_log(msg, tag):
-            if state["is_closed"]: return
-            try:
-                txt.config(state=tk.NORMAL)
-                if tag:
-                    txt.insert(tk.END, msg + "\n", tag)
-                else:
-                    txt.insert(tk.END, msg + "\n")
-                txt.see(tk.END)
-                txt.config(state=tk.DISABLED)
-            except tk.TclError:
-                pass
-
-        # Кнопка закрытия 
-        btn_close = ttk.Button(frame, text="Пожалуйста, подождите...", state=tk.DISABLED)
-        btn_close.pack()
-
-        self._test_running = True
-        self.start_btn.config(state=tk.DISABLED)
-
-        def _finish_test():
-            """Разблокирует кнопку закрытия."""
-            if state["is_closed"]: return
-            btn_close.config(state=tk.NORMAL, text="Закрыть", command=on_close)
-
-            self._test_running = False
-            if self.thread is None:
-                self.start_btn.config(state=tk.NORMAL)
-
-        def worker():
-            _log("=== Запуск авто-подбора ===", "info")
-            _log("⚠ Не используйте браузер во время теста\n", "warn")
-
-            modes_to_test = AUTO_TEST_MODES
-            results = {}
-            target_host = AUTO_TEST_HOST
-            test_domains = [AUTO_TEST_HOST] + AUTO_TEST_CDN_DOMAINS
-
-            start_mode = modes_to_test[0]
-            cfg = replace(CONFIG, split_pos=self.split_var.get())
-            engine = DpiBypass(
-                domains=test_domains, 
-                mode=start_mode, 
-                log_cb=lambda x: None, # Отключаем логи движка
-                config=cfg
-            )
-            
-            t = threading.Thread(target=engine.run, daemon=True)
-            t.start()
-            
-            _log("Инициализация драйвера WinDivert...")
-            time.sleep(AUTO_TEST_INIT_DELAY)
-            
-            try:
-                for mode in modes_to_test:
-                    if state["is_closed"]: break
-                    
-                    _log(f"\nТестирую режим: {mode}...")
-                    engine.mode = mode # МЕНЯЕМ РЕЖИМ НА ЛЕТУ
-                    time.sleep(AUTO_TEST_SWITCH_DELAY)
-                    
+                try:
+                    t0 = time.time()
+                    context = ssl.create_default_context()
+                    with socket.create_connection((target_host, 443), timeout=AUTO_TEST_TIMEOUT) as sock:  # noqa: SIM117
+                        with context.wrap_socket(sock, server_hostname=target_host):
+                            success = True
+                            elapsed = time.time() - t0
+                except Exception:
                     success = False
-                    elapsed = 99.0
-                    
-                    try:
-                        t0 = time.time()
-                        context = ssl.create_default_context()
-                        with socket.create_connection((target_host, 443), timeout=AUTO_TEST_TIMEOUT) as sock:
-                            with context.wrap_socket(sock, server_hostname=target_host):
-                                success = True
-                                elapsed = time.time() - t0
-                    except Exception:
-                        success = False
-                    
-                    if success:
-                        _log(f"✅ {mode} работает! (Время: {elapsed:.2f} сек)", "ok")
-                        results[mode] = elapsed
-                    else:
-                        _log(f"❌ {mode} не сработал.", "err")
-            finally:
-                engine.stop()
-                t.join(timeout=2)
 
-            # Выбор победителя
-            if not state["is_closed"]:
-                if not results:
-                    _log("\n⚠ Ни один режим не смог подключиться.", "warn")
-                    msg = "Не удалось подобрать режим.\nВозможно, нет интернета или включен VPN."
-                    win.after(0, lambda: messagebox.showerror("Авто-тест", msg))
+                if success:
+                    log(f"✅ {mode} работает! (Время: {elapsed:.2f} сек)", "ok")
+                    results[mode] = elapsed
                 else:
-                    best_mode = min(results, key=results.get)
-                    best_time = results[best_mode]
-                    
-                    _log(f"\n🏆 Лучший режим: {best_mode} ({best_time:.2f} сек)", "ok")
-                    
-                    # Применяем режим в главном окне
-                    def apply_best():
-                        self.mode_var.set(best_mode)
-                        self._sync_mode_state()
-                    
-                    self.root.after(0, apply_best)
-                
-                # Разблокируем кнопку закрытия
-                win.after(0, _finish_test)
+                    log(f"❌ {mode} не сработал.", "err")
+        finally:
+            engine.stop()
+            t.join(timeout=2)
+            if t.is_alive():
+                log("⚠ Поток движка ещё не завершился. Повторный тест будет заблокирован.", "warn")
 
-        threading.Thread(target=worker, daemon=True).start()
+        # Выбор победителя
+        if not state["is_closed"]:
+            if not results:
+                log("\n⚠ Ни один режим не смог подключиться.", "warn")
+                msg = "Не удалось подобрать режим.\nВозможно, нет интернета или включен VPN."
+                win.after(0, lambda: messagebox.showerror("Авто-тест", msg))
+            else:
+                best_mode = min(results, key=results.get)
+                best_time = results[best_mode]
+
+                log(f"\n🏆 Лучший режим: {best_mode} ({best_time:.2f} сек)", "ok")
+
+                # Применяем лучший режим в главном окне.
+                def apply_best():
+                    self.mode_var.set(best_mode)
+                    self._sync_mode_state()
+
+                self.root.after(0, apply_best)
+
+        return t
