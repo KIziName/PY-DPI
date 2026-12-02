@@ -1,27 +1,42 @@
-import time
-import sys
-import socket
-import threading
+import datetime
+import json
+import os
+import queue
 import re
+import socket
+import sys
+import threading
+import time
 import tkinter as tk
 import webbrowser
-import queue
-import os
-import subprocess
-import ssl
-
 from dataclasses import replace
-from tkinter import ttk, scrolledtext, messagebox
-from bypass import DpiBypass, _ip_is_local, pydivert
-from helpers import is_admin, on_ui
+from tkinter import filedialog, messagebox, scrolledtext, ttk
 
+from bypass import DpiBypass, _ip_is_local, pydivert
 from config import (
-    APP_TITLE, APP_AUTHOR, APP_VERSION, APP_GITHUB,
-    TTL_MIN, TTL_MAX, MODES, MODES_SPLIT,
-    DEFAULT_DOMAINS, DNS_CHECK_DOMAINS, DOCS_SECTIONS, CONFIG, UI, RT,
-    AUTO_TEST_MODES, AUTO_TEST_HOST, AUTO_TEST_INIT_DELAY, 
-    AUTO_TEST_SWITCH_DELAY, AUTO_TEST_TIMEOUT, AUTO_TEST_CDN_DOMAINS, THEMES
+    APP_AUTHOR,
+    APP_GITHUB,
+    APP_TITLE,
+    APP_VERSION,
+    AUTO_TEST_CDN_DOMAINS,
+    AUTO_TEST_HOST,
+    AUTO_TEST_INIT_DELAY,
+    AUTO_TEST_MODES,
+    AUTO_TEST_SWITCH_DELAY,
+    AUTO_TEST_TIMEOUT,
+    CONFIG,
+    DEFAULT_DOMAINS,
+    DNS_CHECK_DOMAINS,
+    DOCS_SECTIONS,
+    MODES,
+    MODES_SPLIT,
+    RT,
+    THEMES,
+    TTL_MAX,
+    TTL_MIN,
+    UI,
 )
+from helpers import is_admin, on_ui
 
 # Точные паттерны для авто-определения уровня лога.
 _ERROR_RE = re.compile(r"(❌|\bошибка\b|\berror\b|^!!)", re.IGNORECASE)
@@ -85,11 +100,14 @@ class App:
         self.start_btn = ttk.Button(btn_row, text="▶ Старт", command=self.toggle)
         self.start_btn.pack(side=tk.RIGHT)
 
+        ttk.Button(btn_row, text="Сохранить лог", command=self._save_log_to_file
+                ).pack(side=tk.RIGHT, padx=5)
+
         ttk.Button(btn_row, text="Сбросить лог", command=self.clear_log
-                   ).pack(side=tk.RIGHT, padx=5)
+                ).pack(side=tk.RIGHT, padx=5)
 
         ttk.Button(btn_row, text="Документация", command=self.show_docs
-                   ).pack(side=tk.RIGHT)
+                ).pack(side=tk.RIGHT)
 
         # Нижний ряд правой части (Тема)
         theme_row = ttk.Frame(right_frame)
@@ -145,12 +163,12 @@ class App:
         
         # Кнопка управления доменами
         self.dom_btn = ttk.Button(btn_row, text="⚙ Управление списком доменов", 
-                                  command=self._open_domains_window)
+                                command=self._open_domains_window)
         self.dom_btn.pack(side=tk.LEFT)
 
         self.auto_btn = ttk.Button(btn_row, text="⚡Авто-подбор", command=self.run_auto_test)
         self.auto_btn.pack(side=tk.RIGHT,)
-       
+
         self.diag_btn = ttk.Button(btn_row, text="🩺 Диагностика", command=self.run_diagnostics)
         self.diag_btn.pack(side=tk.RIGHT,)
 
@@ -158,12 +176,29 @@ class App:
         self.current_domains = []
 
         # ── Лог ────────────────────────────────────────────────────────
-        bot = ttk.LabelFrame(root, text="Лог", padding=5)
+        bot = ttk.LabelFrame(root, padding=5)
         bot.pack(fill=tk.BOTH, expand=True, padx=8, pady=5)
-        self.log_text = scrolledtext.ScrolledText(
-            bot, height=UI.log_text_height, state=tk.DISABLED, font=UI.log_font)
-        self.log_text.pack(fill=tk.BOTH, expand=True)
+
+        log_header = ttk.Frame(bot)
+        log_header.pack(fill=tk.X, pady=(0, 5))
+
+        ttk.Label(log_header, text="Лог").pack(side=tk.LEFT)
+
+        self.log_count_var = tk.StringVar(value="Строк: 0")
         self._log_line_count = 0 
+        ttk.Label(
+            log_header,
+            textvariable=self.log_count_var
+        ).pack(side=tk.RIGHT)
+
+        self.log_text = scrolledtext.ScrolledText(
+            bot,
+            height=UI.log_text_height,
+            state=tk.DISABLED,
+            font=UI.log_font
+        )
+
+        self.log_text.pack(fill=tk.BOTH, expand=True)
 
         # Настройка цветов для лога
         self.log_text.tag_config("error", foreground="#e74c3c")   # Красный
@@ -172,11 +207,11 @@ class App:
 
         self.status = tk.StringVar(value="Готов")
         ttk.Label(root, textvariable=self.status, relief=tk.SUNKEN,
-                  anchor="w").pack(fill=tk.X, side=tk.BOTTOM)
+                anchor="w").pack(fill=tk.X, side=tk.BOTTOM)
 
         self.stats_line = tk.StringVar(value="")
         ttk.Label(root, textvariable=self.stats_line, relief=tk.SUNKEN,
-                  anchor="w", font=UI.log_font).pack(fill=tk.X, side=tk.BOTTOM)
+                anchor="w", font=UI.log_font).pack(fill=tk.X, side=tk.BOTTOM)
 
         # Очереди для межпоточного взаимодействия: log_queue — сообщения
         # для лога, ui_queue — вызовы методов в UI-потоке.
@@ -188,6 +223,7 @@ class App:
         # движка, если пользователь уже нажал Старт снова.
         self._bypass_gen = 0
         self._watchdog_id = None
+        self._stop_timed_out = False
 
         self.mode_var.trace_add("write", lambda *_: self._sync_mode_state())
 
@@ -198,12 +234,13 @@ class App:
         about_frame = ttk.Frame(root, padding=(8, 0, 8, 8))
         about_frame.pack(fill=tk.X, side=tk.BOTTOM)
         ttk.Button(about_frame, text="О программе", command=self.show_about
-                   ).pack(side=tk.RIGHT)
+                ).pack(side=tk.RIGHT)
 
 
         self.log(f"Python: {sys.version.split()[0]}")
-      
+
         self._load_domains()
+        self._load_settings()
         self._sync_mode_state()
         self._apply_theme()
 
@@ -250,14 +287,14 @@ class App:
         txt.pack(fill=tk.BOTH, expand=True)
 
         txt.tag_configure("h1", font=("Segoe UI", 13, "bold"),
-                          spacing1=10, spacing3=6)
+                        spacing1=10, spacing3=6)
         txt.tag_configure("h2", font=("Segoe UI", 10, "bold"),
-                          spacing1=8, spacing3=3)
+                        spacing1=8, spacing3=3)
         txt.tag_configure("p", font=("Segoe UI", 9),
-                          lmargin1=8, lmargin2=8, spacing3=2)
+                        lmargin1=8, lmargin2=8, spacing3=2)
         txt.tag_configure("warn", font=("Segoe UI", 9),
-                          foreground="#a04000",
-                          lmargin1=8, lmargin2=8, spacing3=2)
+                        foreground="#a04000",
+                        lmargin1=8, lmargin2=8, spacing3=2)
 
         for kind, text in DOCS_SECTIONS:
             txt.insert(tk.END, text + "\n", kind)
@@ -267,7 +304,7 @@ class App:
         btn_row = ttk.Frame(win, padding=(0, 0, 10, 10))
         btn_row.pack(fill=tk.X)
         ttk.Button(btn_row, text="Закрыть", command=win.destroy
-                   ).pack(side=tk.RIGHT)
+                ).pack(side=tk.RIGHT)
 
         win.bind("<Escape>", lambda e: win.destroy())
 
@@ -283,10 +320,10 @@ class App:
         frame.pack(fill=tk.BOTH, expand=True)
 
         ttk.Label(frame, text=f"Версия: {APP_VERSION}"
-                  ).pack(anchor="w")
+                ).pack(anchor="w")
 
         ttk.Label(frame, text=f"Автор: {APP_AUTHOR}"
-                  ).pack(anchor="w")
+                ).pack(anchor="w")
 
         link_row = ttk.Frame(frame)
         link_row.pack(anchor="w", pady=(10, 0))
@@ -314,11 +351,138 @@ class App:
             fill=tk.X, pady=12)
 
         ttk.Button(frame, text="Закрыть", command=win.destroy
-                   ).pack(anchor="e")
+                ).pack(anchor="e")
 
         self._center_window(win)
 
         win.bind("<Escape>", lambda e: win.destroy())
+
+    def _get_settings_path(self):
+        """Возвращает путь к файлу настроек в AppData."""
+        appdata = os.environ.get('APPDATA')
+        if appdata:
+            base_dir = os.path.join(appdata, 'PY-DPI')
+        else:
+            base_dir = os.path.join(os.path.expanduser('~'), '.config', 'PY-DPI')
+        os.makedirs(base_dir, exist_ok=True)
+        return os.path.join(base_dir, 'settings.json')
+
+    
+    def _load_settings(self):
+        """Загружает настройки из JSON при запуске."""
+        path = self._get_settings_path()
+
+        if not os.path.exists(path):
+            return
+
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+
+            if not isinstance(data, dict):
+                raise TypeError("Корень JSON должен быть объектом")  
+
+            # Тема
+            theme = data.get("theme")
+            if isinstance(theme, str) and theme in ("Светлая", "Темная"):
+                self.theme_var.set(theme)
+
+            # Режим обхода
+            mode = data.get("mode")
+            if isinstance(mode, str) and mode in MODES:
+                self.mode_var.set(mode)
+
+            # TTL
+            ttl = data.get("ttl")
+            if isinstance(ttl, int) and not isinstance(ttl, bool):  # noqa: SIM102
+                if TTL_MIN <= ttl <= TTL_MAX:
+                    self.ttl_var.set(str(ttl))
+
+            # Split
+            split_pos = data.get("split")
+            if isinstance(split_pos, str) and split_pos in MODES_SPLIT:
+                self.split_var.set(split_pos)
+
+            # Повторы
+            repeats = data.get("repeats")
+            if isinstance(repeats, int) and not isinstance(repeats, bool):  # noqa: SIM102
+                if 1 <= repeats <= 5:
+                    self.repeats_var.set(str(repeats))
+
+            # Булевы параметры
+            badsum = data.get("badsum")
+            if isinstance(badsum, bool):
+                self.badsum_var.set(badsum)
+
+            bypass_all = data.get("bypass_all")
+            if isinstance(bypass_all, bool):
+                self.bypass_all_var.set(bypass_all)
+
+        except (OSError, json.JSONDecodeError, ValueError, TypeError) as e:
+            self.log(f"⚠ Ошибка загрузки настроек: {e}")
+
+    def _save_settings(self):
+        """Сохраняет текущие настройки в JSON (с валидацией)."""
+        path = self._get_settings_path()
+        temp_path = path + ".tmp"
+
+        # Валидация TTL
+        try:
+            ttl = int(self.ttl_var.get())
+            if not TTL_MIN <= ttl <= TTL_MAX:
+                ttl = CONFIG.fake_ttl
+        except (ValueError, TypeError):
+            ttl = CONFIG.fake_ttl
+
+        # Валидация повторов
+        try:
+            repeats = int(self.repeats_var.get())
+            if not 1 <= repeats <= 5:
+                repeats = CONFIG.fake_repeats
+        except (ValueError, TypeError):
+            repeats = CONFIG.fake_repeats
+
+        # Валидация Split
+        split_pos = self.split_var.get()
+        if split_pos not in MODES_SPLIT:
+            split_pos = CONFIG.split_pos
+
+        # Валидация темы и режима
+        theme = self.theme_var.get()
+        if theme not in ("Светлая", "Темная"):
+            theme = "Светлая"
+
+        mode = self.mode_var.get()
+        if mode not in MODES:
+            mode = UI.default_mode
+
+        data = {
+            "theme": theme,
+            "mode": mode,
+            "ttl": ttl,
+            "split": split_pos,
+            "repeats": repeats,
+            "badsum": self.badsum_var.get(),
+            "bypass_all": self.bypass_all_var.get()
+        }
+
+        try:
+            with open(temp_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=4, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
+
+            os.replace(temp_path, path)
+
+        except (OSError, TypeError, ValueError) as e:
+            self.log(f"❌ Ошибка сохранения настроек: {e}")
+
+            try:
+                if os.path.exists(temp_path):
+                    os.remove(temp_path)
+            except OSError:
+                pass
+
 
     def _get_domains_path(self):
         """Возвращает путь к файлу доменов в папке AppData."""
@@ -326,36 +490,59 @@ class App:
         if appdata:
             base_dir = os.path.join(appdata, 'PY-DPI')
         else:
-            # Фолбэк, если вдруг AppData нет (маловероятно)
+            # Фолбэк, если вдруг AppData нет 
             base_dir = os.path.join(os.path.expanduser('~'), '.config', 'PY-DPI')
             
         os.makedirs(base_dir, exist_ok=True)
         return os.path.join(base_dir, 'domains.txt')
 
+    
     def _load_domains(self):
-        """Загружает домены из AppData. Если файла нет — создает с дефолтными."""
+        """Загружает домены из AppData или восстанавливает стандартные."""
         path = self._get_domains_path()
+
         if not os.path.exists(path):
-            # Если файла нет, сохраняем дефолтные при первом запуске
             self.current_domains = list(DEFAULT_DOMAINS)
             self._save_domains_to_file()
-        else:
-            try:
-                with open(path, "r", encoding="utf-8") as f:
-                    lines = [line.strip() for line in f if line.strip()]
-                    self.current_domains = lines
-            except Exception as e:
-                self.log(f"⚠ Ошибка чтения доменов: {e}")
+            return
+
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                lines = [line.strip() for line in f if line.strip()]
+
+            # Удаляем дубликаты, сохраняя исходный порядок.
+            self.current_domains = list(dict.fromkeys(lines))
+
+            # Восстанавливаем стандартный список, если файл пустой.
+            if not self.current_domains:
                 self.current_domains = list(DEFAULT_DOMAINS)
+                self._save_domains_to_file()
+
+        except (OSError, UnicodeError) as e:
+            self.log(f"⚠ Ошибка чтения доменов: {e}")
+            self.current_domains = list(DEFAULT_DOMAINS)
 
     def _save_domains_to_file(self):
-        """Сохраняет текущий список self.current_domains в файл AppData."""
+        """Атомарно сохраняет текущий список доменов в AppData."""
         path = self._get_domains_path()
+        temp_path = path + ".tmp"
+
         try:
-            with open(path, "w", encoding="utf-8") as f:
+            with open(temp_path, "w", encoding="utf-8") as f:
                 f.write("\n".join(self.current_domains))
-        except Exception as e:
+                f.flush()
+                os.fsync(f.fileno())
+
+            os.replace(temp_path, path)
+
+        except (OSError, UnicodeError, TypeError) as e:
             self.log(f"❌ Ошибка сохранения доменов: {e}")
+
+            try:
+                if os.path.exists(temp_path):
+                    os.remove(temp_path)
+            except OSError:
+                pass
 
     def _clean_domain(self, raw_domain):
         """Максимально строгая очистка и валидация домена (только латиница)."""
@@ -423,7 +610,7 @@ class App:
         
         # Поле ввода: убеждаемся, что state=tk.NORMAL (по умолчанию)
         input_text = tk.Text(text_frame, height=6, font=("Consolas", 9), 
-                             yscrollcommand=text_scroll.set, wrap="none")
+                            yscrollcommand=text_scroll.set, wrap="none")
         input_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         text_scroll.config(command=input_text.yview)
 
@@ -610,6 +797,7 @@ class App:
 
     def _on_close(self):
         """Корректное завершение работы: остановка потоков, очистка, выход."""
+        self._save_settings()
         if self._test_running:
             try:
                 self._test_stop.set()
@@ -650,18 +838,56 @@ class App:
         except Exception:
             pass
 
-    # ── Лог ───────────────────────────────────────────────────────────
 
     def log(self, msg, level=None):
 
         self.log_queue.put((str(msg), level))
 
+    def _save_log_to_file(self):
+        """Сохраняет текущий лог в текстовый файл."""
+        if self._log_line_count == 0:
+            messagebox.showinfo("Лог", "Лог пуст, нечего сохранять.")
+            return
+        # Генерируем имя файла с текущей датой и временем
+        timestamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        default_name = f"PY-DPI_log_{timestamp}.txt"
+        
+        # Открываем проводник, чтобы пользователь сам выбрал папку
+        filepath = filedialog.asksaveasfilename(
+            initialfile=default_name,
+            defaultextension=".txt",
+            filetypes=[("Текстовые файлы", "*.txt"), ("Все файлы", "*.*")],
+            title="Сохранить лог"
+        )
+        
+        # Если пользователь нажал «Отмена», выходим
+        if not filepath:
+            return
+            
+        try:
+            log_content = self.log_text.get("1.0", tk.END)
+            
+            # Записываем в файл (UTF-8, чтобы русские буквы не ломались)
+            with open(filepath, "w", encoding="utf-8") as f:
+                f.write(log_content)
+                
+            self.log(f"💾 Лог успешно сохранен: {filepath}")
+        except Exception as e:
+            messagebox.showerror("Ошибка", f"Не удалось сохранить лог:\n{e}")
+
     def clear_log(self):
-        """Очищает окно лога."""
+        """Очищает окно лога после подтверждения."""
+        if not messagebox.askyesno(
+            "Очистка лога",
+            "Ты действительно хочешь очистить весь лог?"
+        ):
+            return
+
         self.log_text.config(state=tk.NORMAL)
         self.log_text.delete("1.0", tk.END)
         self.log_text.config(state=tk.DISABLED)
         self._log_line_count = 0
+        self.log_count_var.set("Строк: 0")
 
     #------- обработка лога-----------
 
@@ -724,6 +950,8 @@ class App:
                         to_delete = self._log_line_count - UI.max_log_lines
                         self.log_text.delete("1.0", f"{to_delete + 1}.0")
                         self._log_line_count = UI.max_log_lines
+
+                    self.log_count_var.set(f"Строк: {self._log_line_count}")
 
                     if at_bottom:
                         self.log_text.see(tk.END)
@@ -799,6 +1027,7 @@ class App:
             self._stop_bypass()
             return
 
+
         if not is_admin():
             messagebox.showerror(
                 "Ошибка",
@@ -862,6 +1091,8 @@ class App:
             fake_repeats=repeats,
         )
 
+        self._save_settings()
+
         self.status.set("Запускаю…")
         self.start_btn.config(text="■ Стоп")
 
@@ -879,7 +1110,10 @@ class App:
             bypass_all=bypass_all,
         )
 
-        self.thread = threading.Thread(target=self.bypass.run, daemon=True)
+        self.thread = threading.Thread(
+            target=self.bypass.run,
+            daemon=True
+        )
         self.thread.start()
 
         self._set_controls_enabled(False)
@@ -896,6 +1130,7 @@ class App:
         self.status.set("Остановлено")
         self._set_controls_enabled(True)
 
+    
     def _stop_bypass(self):
         """Инициирует остановку движка с защитным таймером (watchdog)."""
         b = self.bypass
@@ -908,19 +1143,30 @@ class App:
         gen = self._bypass_gen
 
         def _watchdog():
-            # Если поток не завершился штатно за RT.stop_watchdog_ms —
-            # принудительно отпускаем UI, чтобы окно не «залипло».
+            """Проверяет, завершился ли поток движка после тайм-аута."""
             self._watchdog_id = None
+
             if self._bypass_gen != gen:
                 return
-            if self.thread is None:
+
+            thread = self.thread
+            if thread is None:
                 return
-            self.log("⚠ Поток не завершился штатно за "
-                     f"{RT.stop_watchdog_ms // 1000} с — принудительный сброс UI")
-            self.bypass = None
-            self.thread = None
-            self._bypass_gen += 1
-            self._reset_ui()
+
+            if thread.is_alive():
+                self._stop_timed_out = True
+                self.status.set("Движок не остановился — требуется перезапуск")
+
+                self.log("⚠ Движок не остановился за отведённое время. Требуется перезапуск PY-DPI.")
+
+                messagebox.showwarning(
+                    "Требуется перезапуск",
+                    "Не удалось остановить движок за отведённое время.\n\n"
+                    "Закройте PY-DPI и запустите программу заново."
+                )
+                return
+
+            self._on_bypass_done(gen)
 
         if self._watchdog_id is not None:
             try:
@@ -929,411 +1175,407 @@ class App:
                 pass
             self._watchdog_id = None
 
-        try:
-            self._watchdog_id = self.root.after(
-                RT.stop_watchdog_ms, _watchdog)
-        except tk.TclError:
-            self._watchdog_id = None
+        self._watchdog_id = self.root.after(
+            RT.stop_watchdog_ms,
+            _watchdog
+        )
 
-        try:
-            b.stop()
-        except Exception:
-            pass
+        b.stop()
 
     @on_ui
     def _on_bypass_done(self, gen):
         """Колбэк от движка: вызывается, когда поток обхода полностью завершен."""
-        # Игнорируем колбэк устаревшего поколения движка.
         if gen != self._bypass_gen:
             return
+
+        # После тайм-аута GUI остаётся заблокированным до перезапуска.
+        if self._stop_timed_out:
+            return
+
+        thread = self.thread
+        if thread is not None and thread.is_alive():
+            return
+
         if self._watchdog_id is not None:
             try:
                 self.root.after_cancel(self._watchdog_id)
             except tk.TclError:
                 pass
             self._watchdog_id = None
+
         self.bypass = None
         self.thread = None
         self._reset_ui()
 
-    def run_diagnostics(self):
-        """Запускает окно диагностики с проверкой WinDivert и DNS."""
+    def _run_test(self, title, geometry, worker):
+        """Общая инфраструктура окна и запуска фонового теста."""
+        if self._test_running:
+            messagebox.showinfo("Тест", "Другой тест уже выполняется.")
+            return
+
+        if self.thread is not None:
+            messagebox.showinfo("Тест", "Сначала остановите обход.")
+            return
+
+        state = {"is_closed": False}
         win = tk.Toplevel(self.root)
-        win.title("Диагностика PY-DPI")
-        win.geometry(UI.diag_window_size)
+        win.title(title)
+        win.geometry(geometry)
         self._center_window(win)
         win.transient(self.root)
         win.grab_set()
-
-        # Флаг закрытия окна
-        state = {"is_closed": False}
-
-        def on_close():
-            state["is_closed"] = True
-            win.destroy()
-
-        win.protocol("WM_DELETE_WINDOW", on_close)
-
-        bg_color = self.root.cget("bg")
-        win.configure(bg=bg_color)
+        win.configure(bg=self.root.cget("bg"))
 
         frame = ttk.Frame(win, padding=10)
         frame.pack(fill=tk.BOTH, expand=True)
 
-        txt = scrolledtext.ScrolledText(frame, wrap=tk.WORD, font=UI.log_font, state=tk.DISABLED)
+        txt = scrolledtext.ScrolledText(
+            frame, wrap=tk.WORD, font=UI.log_font, state=tk.DISABLED
+        )
         txt.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
-
         txt.tag_config("ok", foreground="#2ecc71")
         txt.tag_config("err", foreground="#e74c3c")
         txt.tag_config("warn", foreground="#f39c12")
         txt.tag_config("info", foreground="#3498db")
 
-        # Безопасная запись в лог
-        def _log(msg, tag=None):
+        def on_close():
+            state["is_closed"] = True
+            try:
+                win.destroy()
+            except tk.TclError:
+                pass
+
+        win.protocol("WM_DELETE_WINDOW", on_close)
+
+        def log(msg, tag=None):
             if state["is_closed"]:
                 return
             try:
-                win.after(0, lambda: _insert_log(msg, tag))
+                win.after(0, lambda: insert_log(msg, tag))
             except tk.TclError:
                 pass
-            
-        def _insert_log(msg, tag):
+
+        def insert_log(msg, tag):
             if state["is_closed"]:
                 return
             try:
                 txt.config(state=tk.NORMAL)
-                if tag:
-                    txt.insert(tk.END, msg + "\n", tag)
-                else:
-                    txt.insert(tk.END, msg + "\n")
+                txt.insert(tk.END, msg + "\n", tag or ())
                 txt.see(tk.END)
                 txt.config(state=tk.DISABLED)
             except tk.TclError:
                 pass
 
-        # Создаем кнопку закрытия 
-        btn_close = ttk.Button(frame, text="Пожалуйста, подождите...", state=tk.DISABLED)
+        btn_close = ttk.Button(
+            frame, text="Пожалуйста, подождите...", state=tk.DISABLED
+        )
         btn_close.pack()
 
         self._test_running = True
         self.start_btn.config(state=tk.DISABLED)
 
-        def _finish_test():
-            """Разблокирует кнопку закрытия."""
-            if state["is_closed"]:
-                return
-            btn_close.config(state=tk.NORMAL, text="Закрыть", command=on_close)
-
+        def finish_test():
+            # Состояние сбрасывается даже если окно уже закрыто.
             self._test_running = False
-            if self.thread is None:
-                self.start_btn.config(state=tk.NORMAL)
-
-        def worker():
-            _log("=== Запуск диагностики ===", "info")
-            
-            # Шаг 1: Права
-            _log("Шаг 1: Проверка прав администратора...")
-            if state["is_closed"]: return
-            if is_admin():
-                _log("✅ Права администратора: ДА", "ok")
-            else:
-                _log("❌ Права администратора: НЕТ", "err")
-                _log("   Запустите программу от имени администратора!", "warn")
-                win.after(0, _finish_test)
-                return
-
-            # Шаг 2: pydivert
-            _log("\nШаг 2: Проверка библиотеки pydivert...")
-            if state["is_closed"]: return
-            if pydivert is None:
-                _log("❌ pydivert НЕ УСТАНОВЛЕН", "err")
-                _log("   Выполните: pip install pydivert", "warn")
-                win.after(0, _finish_test)
-                return
-            else:
-                _log("✅ pydivert: OK", "ok")
-
-            # Шаг 3: DNS
-            _log("\nШаг 3: Проверка подмены DNS...")
-            if state["is_closed"]: return
-            bad_dns = []
-            sample = DNS_CHECK_DOMAINS
-            resolved = 0
-            for d in sample:
-                if state["is_closed"]: return
+            if not state["is_closed"]:
                 try:
-                    ip = socket.gethostbyname(d)
-                    resolved += 1
-                    if _ip_is_local(ip, True):
-                        bad_dns.append((d, ip))
-                except Exception:
+                    btn_close.config(
+                        state=tk.NORMAL, text="Закрыть", command=on_close
+                    )
+                except tk.TclError:
                     pass
-            
-            if bad_dns:
-                for d, ip in bad_dns:
-                    _log(f"⚠ {d} -> {ip} (похоже на подмену DNS)", "warn")
-                _log("⚠ Смените DNS на 8.8.8.8 или 1.1.1.1", "warn")
-            elif resolved == 0:
-                _log("⚠ Не удалось разрешить ни один домен (проверьте интернет)", "warn")
-            else:
-                _log(f"✅ DNS работает нормально ({resolved}/{len(sample)})", "ok")
+            if self.thread is None:
+                try:
+                    self.start_btn.config(state=tk.NORMAL)
+                except tk.TclError:
+                    pass
 
-            _log("\nШаг 3.5: Проверка брандмауэра Windows...")
-            if state["is_closed"]: return
+        def run_worker():
+            child_thread = None
             try:
-                # Вызываем системную утилиту netsh и читаем ответ
-                res = subprocess.run(
-                    ['netsh', 'advfirewall', 'show', 'allprofiles'],
-                    capture_output=True, text=True, encoding='cp866', errors='ignore',
-                    creationflags=subprocess.CREATE_NO_WINDOW 
-                )    
+                child_thread = worker(log, state, win)
+            except Exception as exc:
+                log(f"❌ Ошибка выполнения теста: {exc}", "err")
 
-                out = res.stdout.upper()
-                
-                # Проверяем, есть ли в ответе "ON" (англ) или "ВКЛ" (рус)
-                if "ON" in out or "ВКЛ" in out:
-                    _log("⚠ Брандмауэр Windows включен.", "warn")
-                    _log("   Если обход не работает, разрешите Python и PY-DPI в брандмауэре.", "info")
-                else:
-                    _log("✅ Брандмауэр Windows выключен (или не блокирует).", "ok")
-            except Exception as e:
-                _log(f"ℹ Не удалось проверить брандмауэр: {e}", "info")
-
-            # Шаг 4: WinDivert
-            _log(f"\nШаг 4: Тест драйвера WinDivert ({CONFIG.test_duration_s} сек)...")
-            if state["is_closed"]: return
-            
-            stop_ev = threading.Event()
-            
-            def check_closed():
-                if state["is_closed"]:
-                    stop_ev.set()
-                else:
-                    try: win.after(100, check_closed)
-                    except tk.TclError: pass
-            
-            win.after(100, check_closed)
-
-            w = None
-            recv_q = queue.Queue(maxsize=RT.packet_queue_maxsize)
-            n = 0
-            
-            try:
-                w = pydivert.WinDivert(CONFIG.windivert_test_filter)
-                w.open()
-            except Exception as e:
-                _log(f"❌ Ошибка открытия WinDivert: {e}", "err")
-                win.after(0, _finish_test)
-                return
-            
-            _log("Драйвер открыт. Пересылаю пакеты...", "info")
-            
-            def receiver():
-                while not stop_ev.is_set():
+            def wait_for_child():
+                if child_thread is not None and child_thread.is_alive():
                     try:
-                        p = w.recv()
-                    except Exception:
+                        self.root.after(250, wait_for_child)
+                    except tk.TclError:
+                        # Не разблокируем повторный запуск, пока дочерний поток жив.
                         return
+                    return
+                finish_test()
+
+            try:
+                self.root.after(0, wait_for_child)
+            except tk.TclError:
+                # Главное окно уничтожено; состояние GUI больше не актуально.
+                self._test_running = False
+
+        threading.Thread(target=run_worker, daemon=True).start()
+
+    def run_diagnostics(self):
+        """Запускает диагностику. Кнопка остаётся отдельной."""
+        self._run_test(
+            "Диагностика PY-DPI", UI.diag_window_size, self._diagnostics_worker
+        )
+
+    def run_auto_test(self):
+        """Запускает авто-подбор. Кнопка остаётся отдельной."""
+        if not is_admin():
+            messagebox.showerror("Ошибка", "Нужны права администратора.")
+            return
+        self._run_test(
+            "Авто-подбор режима", UI.auto_window_size, self._auto_test_worker
+        )
+
+    def _diagnostics_worker(self, log, state, win):
+        import subprocess
+
+        log("=== Запуск диагностики ===", "info")
+
+        # Шаг 1: Права
+        log("Шаг 1: Проверка прав администратора...")
+        if state["is_closed"]: return
+        if is_admin():
+            log("✅ Права администратора: ДА", "ok")
+        else:
+            log("❌ Права администратора: НЕТ", "err")
+            log("   Запустите программу от имени администратора!", "warn")
+            return
+
+        # Шаг 2: pydivert
+        log("\nШаг 2: Проверка библиотеки pydivert...")
+        if state["is_closed"]: return
+        if pydivert is None:
+            log("❌ pydivert НЕ УСТАНОВЛЕН", "err")
+            log("   Выполните: pip install pydivert", "warn")
+            return
+        else:
+            log("✅ pydivert: OK", "ok")
+
+        # Шаг 3: DNS
+        log("\nШаг 3: Проверка подмены DNS...")
+        if state["is_closed"]: return
+        bad_dns = []
+        sample = DNS_CHECK_DOMAINS
+        resolved = 0
+        for d in sample:
+            if state["is_closed"]: return
+            try:
+                ip = socket.gethostbyname(d)
+                resolved += 1
+                if _ip_is_local(ip, True):
+                    bad_dns.append((d, ip))
+            except Exception:
+                pass
+
+        if bad_dns:
+            for d, ip in bad_dns:
+                log(f"⚠ {d} -> {ip} (похоже на подмену DNS)", "warn")
+            log("⚠ Смените DNS на 8.8.8.8 или 1.1.1.1", "warn")
+        elif resolved == 0:
+            log("⚠ Не удалось разрешить ни один домен (проверьте интернет)", "warn")
+        else:
+            log(f"✅ DNS работает нормально ({resolved}/{len(sample)})", "ok")
+
+        log("\nШаг 3.5: Проверка брандмауэра Windows...")
+        if state["is_closed"]: return
+        try:
+            # Вызываем системную утилиту netsh и читаем ответ
+            res = subprocess.run(
+                ['netsh', 'advfirewall', 'show', 'allprofiles'],
+                capture_output=True,
+                text=True,
+                encoding='cp866',
+                errors='ignore',
+                creationflags=subprocess.CREATE_NO_WINDOW,
+                check=False,
+            )    
+
+            out = res.stdout.upper()
+
+            # Проверяем, есть ли в ответе "ON" (англ) или "ВКЛ" (рус)
+            if "ON" in out or "ВКЛ" in out:
+                log("⚠ Брандмауэр Windows включен.", "warn")
+                log("   Если обход не работает, разрешите Python и PY-DPI в брандмауэре.", "info")
+            else:
+                log("✅ Брандмауэр Windows выключен (или не блокирует).", "ok")
+        except Exception as e:
+            log(f"ℹ Не удалось проверить брандмауэр: {e}", "info")
+
+        # Шаг 4: WinDivert
+        log(f"\nШаг 4: Тест драйвера WinDivert ({CONFIG.test_duration_s} сек)...")
+        if state["is_closed"]: return
+
+        stop_ev = threading.Event()
+
+        def check_closed():
+            if state["is_closed"]:
+                stop_ev.set()
+            else:
+                try: win.after(100, check_closed)
+                except tk.TclError: pass
+
+        win.after(100, check_closed)
+
+        w = None
+        recv_q = queue.Queue(maxsize=RT.packet_queue_maxsize)
+        n = 0
+
+        try:
+            w = pydivert.WinDivert(CONFIG.windivert_test_filter)
+            w.open()
+        except Exception as e:
+            log(f"❌ Ошибка открытия WinDivert: {e}", "err")
+            return
+
+        log("Драйвер открыт. Пересылаю пакеты...", "info")
+
+        def receiver():
+            while not stop_ev.is_set():
+                try:
+                    p = w.recv()
+                except OSError:
+                    return
+
+                try:
+                    recv_q.put(p, timeout=0.3)
+                except queue.Full:
                     try:
-                        recv_q.put(p, timeout=0.3)
-                    except queue.Full:
-                        try: w.send(p)
-                        except: return
+                        w.send(p)
+                    except OSError:
+                        return
 
-            rt = threading.Thread(target=receiver, daemon=True)
-            rt.start()
+        rt = threading.Thread(target=receiver, daemon=True)
+        rt.start()
 
+        try:
             t0 = time.time()
-            while time.time() - t0 < CONFIG.test_duration_s and not stop_ev.is_set():
+            while (
+                time.time() - t0 < CONFIG.test_duration_s
+                and not stop_ev.is_set()
+            ):
                 try:
                     p = recv_q.get(timeout=0.2)
                     w.send(p)
                     n += 1
                 except queue.Empty:
                     continue
-                except Exception:
-                    pass
+                except OSError:
+                    break
 
-            stop_ev.set()
-            
-            # Дренаж
+            # Дренаж очереди
             while True:
                 try:
                     p = recv_q.get_nowait()
-                    w.send(p)
-                    n += 1
                 except queue.Empty:
                     break
+
+                try:
+                    w.send(p)
+                    n += 1
+                except OSError:
+                    break
+
+        finally:
+            stop_ev.set()
+
+            try:
+                w.close()
+            except OSError as e:
+                log(f"Не удалось закрыть соединение: {e}", "warn")
+
+            rt.join(timeout=2)
+
+        if rt.is_alive():
+            log("⚠ Поток приёма пакетов ещё не завершился.", "warn")
+
+        if not state["is_closed"]:
+            if n > 0:
+                log(f"✅ Тест пройден: успешно переслано {n} пакетов", "ok")
+            else:
+                log("⚠ Тест завершен, но переслано 0 пакетов. Нет трафика?", "warn")
+            log("\n=== Диагностика завершена ===", "info")
+
+        return rt
+
+    def _auto_test_worker(self, log, state, win):
+        import ssl
+
+        log("=== Запуск авто-подбора ===", "info")
+        log("⚠ Не используйте браузер во время теста\n", "warn")
+
+        modes_to_test = AUTO_TEST_MODES
+        results = {}
+        target_host = AUTO_TEST_HOST
+        test_domains = [AUTO_TEST_HOST] + AUTO_TEST_CDN_DOMAINS
+
+        start_mode = modes_to_test[0]
+        cfg = replace(CONFIG, split_pos=self.split_var.get())
+        engine = DpiBypass(
+            domains=test_domains, 
+            mode=start_mode, 
+            log_cb=lambda x: None, # Отключаем логи движка
+            config=cfg
+        )
+
+        t = threading.Thread(target=engine.run, daemon=True)
+        t.start()
+
+        log("Инициализация драйвера WinDivert...")
+        time.sleep(AUTO_TEST_INIT_DELAY)
+
+        try:
+            for mode in modes_to_test:
+                if state["is_closed"]: break
+
+                log(f"\nТестирую режим: {mode}...")
+                engine.mode = mode # МЕНЯЕМ РЕЖИМ НА ЛЕТУ
+                time.sleep(AUTO_TEST_SWITCH_DELAY)
+
+                success = False
+                elapsed = 99.0
+
+                try:
+                    t0 = time.time()
+                    context = ssl.create_default_context()
+                    with socket.create_connection((target_host, 443), timeout=AUTO_TEST_TIMEOUT) as sock:  # noqa: SIM117
+                        with context.wrap_socket(sock, server_hostname=target_host):
+                            success = True
+                            elapsed = time.time() - t0
                 except Exception:
-                    pass
-            
-            try: w.close()
-            except: pass
-            
-            if not state["is_closed"]:
-                if n > 0:
-                    _log(f"✅ Тест пройден: успешно переслано {n} пакетов", "ok")
-                else:
-                    _log("⚠ Тест завершен, но переслано 0 пакетов. Нет трафика?", "warn")
-                _log("\n=== Диагностика завершена ===", "info")
-                
-                # Разблокируем кнопку
-                win.after(0, _finish_test)
-
-        # Запускаем поток
-        threading.Thread(target=worker, daemon=True).start()
-
-    def run_auto_test(self):
-        """Открывает окно авто-подбора режима."""
-        if self.thread is not None:
-            messagebox.showinfo("Авто-тест", "Сначала остановите обход.")
-            return
-            
-        if not is_admin():
-            messagebox.showerror("Ошибка", "Нужны права администратора.")
-            return
-
-        # Создаем отдельное окно
-        win = tk.Toplevel(self.root)
-        win.title("Авто-подбор режима")
-        win.geometry(UI.auto_window_size)
-        win.transient(self.root)
-        win.grab_set()
-        self._center_window(win) # Центрируем (метод мы добавляли ранее)
-
-        bg_color = self.root.cget("bg")
-        win.configure(bg=bg_color)
-
-        # Флаг закрытия окна
-        state = {"is_closed": False}
-
-        def on_close():
-            state["is_closed"] = True
-            win.destroy()
-
-        win.protocol("WM_DELETE_WINDOW", on_close)
-
-        frame = ttk.Frame(win, padding=10)
-        frame.pack(fill=tk.BOTH, expand=True)
-
-        txt = scrolledtext.ScrolledText(frame, wrap=tk.WORD, font=UI.log_font, state=tk.DISABLED)
-        txt.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
-
-        txt.tag_config("ok", foreground="#2ecc71")
-        txt.tag_config("err", foreground="#e74c3c")
-        txt.tag_config("warn", foreground="#f39c12")
-        txt.tag_config("info", foreground="#3498db")
-
-        def _log(msg, tag=None):
-            if state["is_closed"]: return
-            try:
-                win.after(0, lambda: _insert_log(msg, tag))
-            except tk.TclError:
-                pass
-            
-        def _insert_log(msg, tag):
-            if state["is_closed"]: return
-            try:
-                txt.config(state=tk.NORMAL)
-                if tag:
-                    txt.insert(tk.END, msg + "\n", tag)
-                else:
-                    txt.insert(tk.END, msg + "\n")
-                txt.see(tk.END)
-                txt.config(state=tk.DISABLED)
-            except tk.TclError:
-                pass
-
-        # Кнопка закрытия 
-        btn_close = ttk.Button(frame, text="Пожалуйста, подождите...", state=tk.DISABLED)
-        btn_close.pack()
-
-        self._test_running = True
-        self.start_btn.config(state=tk.DISABLED)
-
-        def _finish_test():
-            """Разблокирует кнопку закрытия."""
-            if state["is_closed"]: return
-            btn_close.config(state=tk.NORMAL, text="Закрыть", command=on_close)
-
-            self._test_running = False
-            if self.thread is None:
-                self.start_btn.config(state=tk.NORMAL)
-
-        def worker():
-            _log("=== Запуск авто-подбора ===", "info")
-            _log("⚠ Не используйте браузер во время теста\n", "warn")
-
-            modes_to_test = AUTO_TEST_MODES
-            results = {}
-            target_host = AUTO_TEST_HOST
-            test_domains = [AUTO_TEST_HOST] + AUTO_TEST_CDN_DOMAINS
-
-            start_mode = modes_to_test[0]
-            cfg = replace(CONFIG, split_pos=self.split_var.get())
-            engine = DpiBypass(
-                domains=test_domains, 
-                mode=start_mode, 
-                log_cb=lambda x: None, # Отключаем логи движка
-                config=cfg
-            )
-            
-            t = threading.Thread(target=engine.run, daemon=True)
-            t.start()
-            
-            _log("Инициализация драйвера WinDivert...")
-            time.sleep(AUTO_TEST_INIT_DELAY)
-            
-            try:
-                for mode in modes_to_test:
-                    if state["is_closed"]: break
-                    
-                    _log(f"\nТестирую режим: {mode}...")
-                    engine.mode = mode # МЕНЯЕМ РЕЖИМ НА ЛЕТУ
-                    time.sleep(AUTO_TEST_SWITCH_DELAY)
-                    
                     success = False
-                    elapsed = 99.0
-                    
-                    try:
-                        t0 = time.time()
-                        context = ssl.create_default_context()
-                        with socket.create_connection((target_host, 443), timeout=AUTO_TEST_TIMEOUT) as sock:
-                            with context.wrap_socket(sock, server_hostname=target_host):
-                                success = True
-                                elapsed = time.time() - t0
-                    except Exception:
-                        success = False
-                    
-                    if success:
-                        _log(f"✅ {mode} работает! (Время: {elapsed:.2f} сек)", "ok")
-                        results[mode] = elapsed
-                    else:
-                        _log(f"❌ {mode} не сработал.", "err")
-            finally:
-                engine.stop()
-                t.join(timeout=2)
 
-            # Выбор победителя
-            if not state["is_closed"]:
-                if not results:
-                    _log("\n⚠ Ни один режим не смог подключиться.", "warn")
-                    msg = "Не удалось подобрать режим.\nВозможно, нет интернета или включен VPN."
-                    win.after(0, lambda: messagebox.showerror("Авто-тест", msg))
+                if success:
+                    log(f"✅ {mode} работает! (Время: {elapsed:.2f} сек)", "ok")
+                    results[mode] = elapsed
                 else:
-                    best_mode = min(results, key=results.get)
-                    best_time = results[best_mode]
-                    
-                    _log(f"\n🏆 Лучший режим: {best_mode} ({best_time:.2f} сек)", "ok")
-                    
-                    # Применяем режим в главном окне
-                    def apply_best():
-                        self.mode_var.set(best_mode)
-                        self._sync_mode_state()
-                    
-                    self.root.after(0, apply_best)
-                
-                # Разблокируем кнопку закрытия
-                win.after(0, _finish_test)
+                    log(f"❌ {mode} не сработал.", "err")
+        finally:
+            engine.stop()
+            t.join(timeout=2)
+            if t.is_alive():
+                log("⚠ Поток движка ещё не завершился. Повторный тест будет заблокирован.", "warn")
 
-        threading.Thread(target=worker, daemon=True).start()
+        # Выбор победителя
+        if not state["is_closed"]:
+            if not results:
+                log("\n⚠ Ни один режим не смог подключиться.", "warn")
+                msg = "Не удалось подобрать режим.\nВозможно, нет интернета или включен VPN."
+                win.after(0, lambda: messagebox.showerror("Авто-тест", msg))
+            else:
+                best_mode = min(results, key=results.get)
+                best_time = results[best_mode]
+
+                log(f"\n🏆 Лучший режим: {best_mode} ({best_time:.2f} сек)", "ok")
+
+                # Применяем лучший режим в главном окне.
+                def apply_best():
+                    self.mode_var.set(best_mode)
+                    self._sync_mode_state()
+
+                self.root.after(0, apply_best)
+
+        return t

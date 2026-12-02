@@ -1,24 +1,47 @@
 import copy
-import time
+import functools
+import heapq
+import ipaddress
 import queue
 import random
-import heapq
-import functools
-import traceback
 import threading
-import ipaddress
-
+import time
+import traceback
 from collections import deque
 from dataclasses import dataclass
 
-from config import ( PORT_HTTPS, HTTP_METHODS, HTTP_HEADER_MAX_SCAN, _PAYLOAD_FIRST_BYTES,
-    _HTTP_METHOD_MAX_LEN, _U16, TLS_CONTENT_HANDSHAKE, TLS_HANDSHAKE_CLIENT_HELLO, TLS_SNI_EXT_TYPE,
-    TLS_ECH_EXT_TYPE, TLS_RECORD_HEADER_LEN, TLS_HANDSHAKE_HEADER_LEN, 
-    TLS_CLIENT_HELLO_VERSION_LEN, TLS_CLIENT_HELLO_RANDOM_LEN,
-    TLS_EXT_HEADER_LEN, TLS_MIN_CLIENTHELLO_LEN, SEQ_MASK, SEQ_HALF,
-    CRLF, CRLFCRLF, HOST_HEADER, HOST_PORT_SEP, DOT_BYTE, IP_WHITELIST_V4, IP_WHITELIST_V6,
-    BADSUM_XOR_MIN, BADSUM_XOR_MAX, BADSUM_FALLBACK, BW_WINDOW_S,
-    CONFIG, RT,
+from config import (
+    _HTTP_METHOD_MAX_LEN,
+    _PAYLOAD_FIRST_BYTES,
+    _U16,
+    BADSUM_FALLBACK,
+    BADSUM_XOR_MAX,
+    BADSUM_XOR_MIN,
+    BW_WINDOW_S,
+    CONFIG,
+    CRLF,
+    CRLFCRLF,
+    DOT_BYTE,
+    HOST_HEADER,
+    HOST_PORT_SEP,
+    HTTP_HEADER_MAX_SCAN,
+    HTTP_METHODS,
+    IP_WHITELIST_V4,
+    IP_WHITELIST_V6,
+    PORT_HTTPS,
+    RT,
+    SEQ_HALF,
+    SEQ_MASK,
+    TLS_CLIENT_HELLO_RANDOM_LEN,
+    TLS_CLIENT_HELLO_VERSION_LEN,
+    TLS_CONTENT_HANDSHAKE,
+    TLS_ECH_EXT_TYPE,
+    TLS_EXT_HEADER_LEN,
+    TLS_HANDSHAKE_CLIENT_HELLO,
+    TLS_HANDSHAKE_HEADER_LEN,
+    TLS_MIN_CLIENTHELLO_LEN,
+    TLS_RECORD_HEADER_LEN,
+    TLS_SNI_EXT_TYPE,
 )
 
 try:
@@ -64,7 +87,7 @@ class DpiBypass:
     """Основной движок обхода DPI (для GUI-версии)."""
 
     def __init__(self, domains, mode, log_cb, done_cb=None, config=CONFIG,
-                 bypass_all=False):
+                bypass_all=False):
         self.domains = set()
         for d in domains:
             d = d.strip().lower().rstrip(".")
@@ -505,7 +528,7 @@ class DpiBypass:
 
         if packet.tcp is None:
             # Блокируем UDP/443 (QUIC), чтобы браузер перешел на TCP
-            if packet.udp is not None and self.cfg.block_quic:
+            if packet.udp is not None and self.cfg.block_quic:  # noqa: SIM102
                 if not self._is_dst_local(packet):
                     try:
                         if packet.udp.dst_port == PORT_HTTPS:
@@ -675,7 +698,7 @@ class DpiBypass:
                 return
             now = time.monotonic()
             expired = [k for k, s in self._pending.items()
-                       if now - s.ts > self.cfg.pending_timeout_s]
+                    if now - s.ts > self.cfg.pending_timeout_s]
             states = [self._pending.pop(k) for k in expired]
         for state in states:
             self._flush_as_is(state)
@@ -692,9 +715,7 @@ class DpiBypass:
             return False
         if payload[0] != TLS_CONTENT_HANDSHAKE:
             return False
-        if payload[5] != TLS_HANDSHAKE_CLIENT_HELLO:
-            return False
-        return True
+        return payload[5] == TLS_HANDSHAKE_CLIENT_HELLO
 
     @staticmethod
     def _tls_record_incomplete(payload):
@@ -741,10 +762,10 @@ class DpiBypass:
             return None
 
         hdr_end = payload.find(CRLFCRLF, first_line_end,
-                               first_line_end + HTTP_HEADER_MAX_SCAN)
+                            first_line_end + HTTP_HEADER_MAX_SCAN)
         if hdr_end < 0:
             hdr_end = min(len(payload),
-                          first_line_end + HTTP_HEADER_MAX_SCAN)
+                        first_line_end + HTTP_HEADER_MAX_SCAN)
 
         pos = first_line_end + 2
 
@@ -759,12 +780,12 @@ class DpiBypass:
                 value_start = pos + len(HOST_HEADER)
 
                 while (value_start < line_end
-                       and payload[value_start:value_start + 1] in (b" ", b"\t")):
+                    and payload[value_start:value_start + 1] in (b" ", b"\t")):
                     value_start += 1
 
                 value_end = line_end
                 while (value_end > value_start
-                       and payload[value_end - 1:value_end] in (b" ", b"\t")):
+                    and payload[value_end - 1:value_end] in (b" ", b"\t")):
                     value_end -= 1
 
                 host_bytes = payload[value_start:value_end]
@@ -857,10 +878,7 @@ class DpiBypass:
         if payload[5] != TLS_HANDSHAKE_CLIENT_HELLO:
             return None
 
-        record_len = _U16.unpack_from(payload, 3)[0]
-        record_end = TLS_RECORD_HEADER_LEN + record_len
-        # Не проверяем record_end > len(payload) - пакет может быть фрагментирован
-
+        
         pos = TLS_RECORD_HEADER_LEN + TLS_HANDSHAKE_HEADER_LEN
         if pos + TLS_CLIENT_HELLO_VERSION_LEN + TLS_CLIENT_HELLO_RANDOM_LEN > len(payload):
             return None
@@ -960,8 +978,7 @@ class DpiBypass:
         """Разрезает пакет и отправляет (с опциональным добавлением фейков или 3-way сплитом)."""
         split_at = self._split_offset_for_match(host_off, hostname)
 
-        if split_at < 1:
-            split_at = 1
+        split_at = max(split_at, 1)
         if split_at >= len(payload) - 1:
             # Сплит невозможен — отправляем как есть.
             self._send_with_checksum(packet)
@@ -981,7 +998,7 @@ class DpiBypass:
             # 1. Режимы с фейком (fake+split / fake+disorder)
             if use_fake:
                 fake_payload = self._make_fake(payload, host_off, hostname,
-                                               self.cfg.fake_sni_tld)
+                                            self.cfg.fake_sni_tld)
                 if fake_payload is None:
                     # Не удалось собрать фейк (слишком короткий SNI)
                     self._send_pair(packet, first, second, seq, split_at, disorder)

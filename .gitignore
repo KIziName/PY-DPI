@@ -219,3 +219,4 @@ __marimo__/
 .vscode/settings.json
 scalene-profile.html
 scalene-profile.json
+cli/test_load_domains.py
