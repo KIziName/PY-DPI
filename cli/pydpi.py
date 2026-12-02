@@ -261,7 +261,7 @@ class PendingState:
 
 class DpiBypass:
     def __init__(self, domains, mode, log_cb, done_cb=None, config=None,
-                 bypass_all=False):
+                bypass_all=False):
         self.domains = set()
         for d in domains:
             d = d.strip().lower().rstrip(".")
@@ -317,7 +317,7 @@ class DpiBypass:
         with self._pq_cond:
             self._pq_seq += 1
             heapq.heappush(self._pq,
-                           (time.monotonic() + delay, self._pq_seq, func))
+                        (time.monotonic() + delay, self._pq_seq, func))
             self._pq_cond.notify()
 
     def _worker_loop(self):
@@ -426,7 +426,7 @@ class DpiBypass:
     def _clone_packet(packet):
         try:
             return pydivert.Packet(bytes(packet.raw), packet.interface,
-                                   packet.direction)
+                                packet.direction)
         except Exception:
             return copy.deepcopy(packet)
 
@@ -606,7 +606,7 @@ class DpiBypass:
                 return
             now = time.monotonic()
             expired = [k for k, s in self._pending.items()
-                       if now - s.ts > self.cfg.pending_timeout_s]
+                    if now - s.ts > self.cfg.pending_timeout_s]
             states = [self._pending.pop(k) for k in expired]
         for state in states:
             self._flush_as_is(state)
@@ -665,10 +665,10 @@ class DpiBypass:
             return None
 
         hdr_end = payload.find(CRLFCRLF, first_line_end,
-                               first_line_end + HTTP_HEADER_MAX_SCAN)
+                            first_line_end + HTTP_HEADER_MAX_SCAN)
         if hdr_end < 0:
             hdr_end = min(len(payload),
-                          first_line_end + HTTP_HEADER_MAX_SCAN)
+                        first_line_end + HTTP_HEADER_MAX_SCAN)
 
         pos = first_line_end + 2
         while pos <= hdr_end:
@@ -680,11 +680,11 @@ class DpiBypass:
             if payload[pos:pos + len(HOST_HEADER)].lower() == HOST_HEADER:
                 value_start = pos + len(HOST_HEADER)
                 while (value_start < line_end
-                       and payload[value_start:value_start + 1] in (b" ", b"\t")):
+                    and payload[value_start:value_start + 1] in (b" ", b"\t")):
                     value_start += 1
                 value_end = line_end
                 while (value_end > value_start
-                       and payload[value_end - 1:value_end] in (b" ", b"\t")):
+                    and payload[value_end - 1:value_end] in (b" ", b"\t")):
                     value_end -= 1
                 host_bytes = payload[value_start:value_end]
                 if host_bytes.startswith(b"["):
@@ -875,7 +875,7 @@ class DpiBypass:
         try:
             if use_fake:
                 fake_payload = self._make_fake(payload, host_off, hostname,
-                               self.cfg.fake_sni_tld)
+                            self.cfg.fake_sni_tld)
                 if fake_payload is None:
                     self._send_pair(packet, first, second, seq, split_at, disorder)
                     return
@@ -1134,7 +1134,7 @@ class DpiBypass:
         w = None
         try:
             self.log(f"Запуск — режим {self.mode}"
-                     f"{' (обход всего)' if self.bypass_all else ''}")
+                    f"{' (обход всего)' if self.bypass_all else ''}")
             with self._lock:
                 self.running = True
 
@@ -1181,7 +1181,7 @@ class DpiBypass:
                         self.stop()
 
             recv_thread = threading.Thread(target=_receiver, daemon=True,
-                                           name="dpi-recv")
+                                        name="dpi-recv")
             recv_thread.start()
 
             last_report = time.monotonic()
@@ -1209,7 +1209,7 @@ class DpiBypass:
                     last_stats = snapshot
 
                     self.log(f"stats: пакетов={s['bypassed']:,} "
-                             f"байт={s['bytes']:,}")
+                            f"байт={s['bytes']:,}")
 
         except Exception:
             self.log("КРИТИЧЕСКАЯ ОШИБКА:")
@@ -1232,37 +1232,63 @@ def get_appdata_domains_path():
 
 def load_domains(args):
     """Загружает домены. Приоритет: --domains-file > AppData > DEFAULT_DOMAINS."""
-    
-    # 1. Если пользователь явно указал файл в аргументах
+
+    def clean_domains(lines):
+        """Удаляет пустые строки, комментарии и дубликаты с сохранением порядка."""
+        domains = []
+        seen = set()
+
+        for line in lines:
+            domain = line.strip()
+
+            if not domain or domain.startswith("#"):
+                continue
+
+            key = domain.casefold()
+            if key in seen:
+                continue
+
+            seen.add(key)
+            domains.append(domain)
+
+        return domains
+
+    # 1. Пользовательский файл имеет наивысший приоритет.
     if args.domains_file:
-        domains = set()
         try:
             with open(args.domains_file, "r", encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if line and not line.startswith("#"):
-                        domains.add(line)
-        except Exception as e:
-            print(f"!! не удалось прочитать {args.domains_file}: {e}")
-        return sorted(domains)
+                domains = clean_domains(f)
 
-    # 2. Пытаемся прочитать из AppData (файл, который сохранил GUI)
+        except (OSError, UnicodeError) as e:
+            print(f"!! Не удалось прочитать файл доменов "
+                f"{args.domains_file}: {e}")
+            return []
+
+        if not domains:
+            print(f"!! Файл доменов {args.domains_file} пуст.")
+
+        return domains
+
+    # 2. Список доменов из AppData.
     appdata_path = get_appdata_domains_path()
+
     if os.path.exists(appdata_path):
         try:
             with open(appdata_path, "r", encoding="utf-8") as f:
-                lines = [line.strip() for line in f if line.strip()]
-                if lines: # Если файл не пустой
-                    print(f"ℹ Загружено {len(lines)} доменов из AppData")
-                    return lines
-        except Exception as e:
+                domains = clean_domains(f)
+
+            if domains:
+                print(f"ℹ Загружено {len(domains)} доменов из AppData")
+                return domains
+
+        except (OSError, UnicodeError) as e:
             print(f"!! Ошибка чтения AppData: {e}")
 
-    # 3. Если ничего не нашли, берем встроенные
+    # 3. Встроенный список доменов.
     if args.no_defaults:
         return []
-    return sorted(list(DEFAULT_DOMAINS))
 
+    return sorted(clean_domains(DEFAULT_DOMAINS))
 
 def build_config(args):
     return replace(
@@ -1311,7 +1337,7 @@ def cmd_dns(_args):
         print(f"  !! {d} -> {ip} (похоже на подмену DNS)")
     if bad:
         print(f"Найдено {len(bad)}/{resolved} подозрительных. "
-              f"Смени DNS на 8.8.8.8 / 1.1.1.1")
+            f"Смени DNS на 8.8.8.8 / 1.1.1.1")
     elif resolved == 0:
         print("Не удалось разрешить ни один домен.")
     else:
@@ -1401,48 +1427,72 @@ def cmd_diagnose(_args):
     def receiver():
         while not stop_ev.is_set():
             try:
-                p = w.recv()
+                packet = w.recv()
             except Exception:
                 return
+
             try:
-                recv_q.put(p, timeout=0.3)
+                recv_q.put(packet, timeout=0.3)
             except queue.Full:
-                try: w.send(p)
-                except: return
-                
-    rt = threading.Thread(target=receiver, daemon=True)
+                try:
+                    w.send(packet)
+                except Exception:
+                    return
+
+    rt = threading.Thread(
+        target=receiver,
+        daemon=True,
+        name="pydpi-diagnose-receiver",
+    )
     rt.start()
-    
-    t0 = time.time()
-    while time.time() - t0 < RT_TEST_DURATION_S:
+
+    try:
+        deadline = time.monotonic() + RT_TEST_DURATION_S
+
+        while time.monotonic() < deadline:
+            try:
+                packet = recv_q.get(timeout=0.2)
+                w.send(packet)
+                n += 1
+            except queue.Empty:
+                continue
+            except Exception as e:
+                print(f"⚠ Ошибка пересылки пакета: {e}")
+
+    finally:
+        stop_ev.set()
+
+        # Пересылаем пакеты, уже находящиеся в очереди.
+        while True:
+            try:
+                packet = recv_q.get_nowait()
+            except queue.Empty:
+                break
+
+            try:
+                w.send(packet)
+                n += 1
+            except Exception as e:
+                print(f"⚠ Ошибка пересылки пакета: {e}")
+
+        # Закрытие WinDivert должно разблокировать recv().
         try:
-            p = recv_q.get(timeout=0.2)
-            w.send(p)
-            n += 1
-        except queue.Empty:
-            continue
-        except Exception:
-            pass
-            
-    stop_ev.set()
-    while True:
-        try:
-            p = recv_q.get_nowait()
-            w.send(p)
-            n += 1
-        except queue.Empty:
-            break
-        except Exception:
-            pass
-            
-    try: w.close()
-    except: pass
-    
-    if n > 0:
-        print(f"✅ Тест пройден: успешно переслано {n} пакетов")
-    else:
-        print("⚠ Тест завершен, но переслано 0 пакетов. Нет трафика?")
-        
+            w.close()
+        except OSError as e:
+            print(f"⚠ Ошибка закрытия WinDivert: {e}")
+        except Exception as e:
+            print(f"⚠ Неожиданная ошибка закрытия WinDivert: {e}")
+
+        rt.join(timeout=2.0)
+
+        if rt.is_alive():
+            print("⚠ Поток приёма пакетов не завершился за 2 секунды.")
+
+        if n > 0:
+            print(f"✅ Тест пройден: успешно переслано {n} пакетов")
+        else:
+            print("⚠ Тест завершён, но переслано 0 пакетов. Нет трафика?")
+
     print("\n=== Диагностика завершена ===")
     return 0
 
@@ -1474,10 +1524,10 @@ def cmd_auto(args):
     t = threading.Thread(target=engine.run, daemon=True)
     t.start()
     
-    print("Инициализация драйвера WinDivert...")
-    time.sleep(AUTO_TEST_INIT_DELAY)
-    
     try:
+        print("Инициализация драйвера WinDivert...")
+        time.sleep(AUTO_TEST_INIT_DELAY)
+        
         for mode in modes:
             print(f"Тестирую режим: {mode}...")
             engine.mode = mode
@@ -1505,6 +1555,10 @@ def cmd_auto(args):
     finally:
         engine.stop()
         t.join(timeout=2)
+
+    if t.is_alive():
+        print("⚠ Движок не завершился за отведённое время.")
+        return 1
         
     if not results:
         print("\n⚠ Ни один режим не смог подключиться.")
@@ -1580,9 +1634,16 @@ def cmd_start(args):
 
     engine.stop()
     t.join(timeout=RT_WORKER_JOIN_TIMEOUT_S + RT_RECV_JOIN_TIMEOUT_S + 1.0)
+
+    stopped = not t.is_alive()
+
+    if not stopped:
+        log("⚠ Движок не завершился за отведённое время.")
+
     s = engine.get_stats()
     print(f"Итог: пакетов={s['bypassed']:,}, байт={s['bytes']:,}")
-    return 0
+
+    return 0 if stopped else 1
 
 
 def build_parser():
@@ -1592,7 +1653,7 @@ def build_parser():
         description="PY-DPI CLI — обход DPI-блокировок (Windows).",
     )
     p.add_argument("--version", action="version",
-                   version=f"{APP_TITLE} {APP_VERSION}")
+                version=f"{APP_TITLE} {APP_VERSION}")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def add_common(sp):
