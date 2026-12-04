@@ -223,3 +223,4 @@ cli/test_load_domains.py
 monitor.py
 bypass_test.py
 gui_test.py
+main_test.py
