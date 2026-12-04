@@ -220,3 +220,6 @@ __marimo__/
 scalene-profile.html
 scalene-profile.json
 cli/test_load_domains.py
+monitor.py
+bypass_test.py
+gui_test.py
