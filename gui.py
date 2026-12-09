@@ -69,7 +69,6 @@ class App:
 
         self._controls_enabled = True
         self._test_running = False
-        self._test_stop = threading.Event()
 
         # ── Верхняя панель ──────────────────────────────────────────────
         top = ttk.Frame(root, padding=8)
@@ -798,12 +797,7 @@ class App:
     def _on_close(self):
         """Корректное завершение работы: остановка потоков, очистка, выход."""
         self._save_settings()
-        if self._test_running:
-            try:
-                self._test_stop.set()
-            except Exception:
-                pass
-            self._test_running = False
+        self._test_running = False
 
         # Отменяем watchdog, если он ещё висит — прибираемся до destroy().
         if self._watchdog_id is not None:
@@ -910,15 +904,11 @@ class App:
                     # Группируем подряд идущие сообщения с одинаковым тегом,
                     # чтобы вставлять их в Text одним вызовом insert().
                     grouped = []
-                    current_tag = "___START___"  
+                    current_tag = None
                     current_text = []
                     current_time = time.strftime('%H:%M:%S')
 
-                    for item in batch:
-                        if isinstance(item, tuple):
-                            msg, level = item
-                        else:
-                            msg, level = item, None
+                    for msg, level in batch:
                         tag = level if level is not None else _guess_level(msg)
                         
                         text = f"[{current_time}] {msg}\n"
@@ -939,8 +929,6 @@ class App:
 
                     # Вставляем сгруппированный текст
                     for text_to_insert, tag_to_use in grouped:
-                        if tag_to_use == "___START___":
-                            tag_to_use = None
                         self.log_text.insert(tk.END, text_to_insert, tag_to_use)
 
                     # Просто прибавляем к счётчику, сколько вставили
@@ -969,8 +957,14 @@ class App:
                     break
                 try:
                     func(self, *args, **kwargs)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    try:
+                        self.log(
+                            f"Ошибка UI-колбэка ({func.__name__}): {exc}",
+                            "error"
+                        )
+                    except Exception:
+                        pass
         except Exception:
             pass
 
@@ -1045,7 +1039,7 @@ class App:
             messagebox.showerror("Ошибка", "pip install pydivert")
             return
 
-        bypass_all = bool(self.bypass_all_var.get())
+        bypass_all = self.bypass_all_var.get()
 
         # БЕРЕМ ДОМЕНЫ ИЗ НАШЕГО НОВОГО СПИСКА 
         domains = self.current_domains
@@ -1352,16 +1346,15 @@ class App:
             log("❌ pydivert НЕ УСТАНОВЛЕН", "err")
             log("   Выполните: pip install pydivert", "warn")
             return
-        else:
-            log("✅ pydivert: OK", "ok")
+        
+        log("✅ pydivert: OK", "ok")
 
         # Шаг 3: DNS
         log("\nШаг 3: Проверка подмены DNS...")
         if state["is_closed"]: return
         bad_dns = []
-        sample = DNS_CHECK_DOMAINS
         resolved = 0
-        for d in sample:
+        for d in DNS_CHECK_DOMAINS:
             if state["is_closed"]: return
             try:
                 ip = socket.gethostbyname(d)
@@ -1378,7 +1371,7 @@ class App:
         elif resolved == 0:
             log("⚠ Не удалось разрешить ни один домен (проверьте интернет)", "warn")
         else:
-            log(f"✅ DNS работает нормально ({resolved}/{len(sample)})", "ok")
+            log(f"✅ DNS работает нормально ({resolved}/{len(DNS_CHECK_DOMAINS)})", "ok")
 
         log("\nШаг 3.5: Проверка брандмауэра Windows...")
         if state["is_closed"]: return

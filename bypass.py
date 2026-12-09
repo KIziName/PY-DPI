@@ -870,71 +870,189 @@ class DpiBypass:
 
     @staticmethod
     def _tls_sni(payload):
-        """Извлекает SNI из TLS ClientHello или определяет наличие ECH."""
+        """Извлекает SNI из корректного TLS ClientHello или определяет ECH."""
         if len(payload) < TLS_MIN_CLIENTHELLO_LEN:
             return None
+
         if payload[0] != TLS_CONTENT_HANDSHAKE:
             return None
-        if payload[5] != TLS_HANDSHAKE_CLIENT_HELLO:
+
+        # Проверяем границы TLS-записи.
+        record_len = _U16.unpack_from(payload, 3)[0]
+        record_end = TLS_RECORD_HEADER_LEN + record_len
+
+        if record_len < TLS_HANDSHAKE_HEADER_LEN:
             return None
 
-        
-        pos = TLS_RECORD_HEADER_LEN + TLS_HANDSHAKE_HEADER_LEN
-        if pos + TLS_CLIENT_HELLO_VERSION_LEN + TLS_CLIENT_HELLO_RANDOM_LEN > len(payload):
-            return None
-        pos += TLS_CLIENT_HELLO_VERSION_LEN + TLS_CLIENT_HELLO_RANDOM_LEN
+        data_end = min(record_end, len(payload))
 
-        if pos + 1 > len(payload):
-            return None
-        sid_len = payload[pos]
-        pos += 1 + sid_len
+        pos = TLS_RECORD_HEADER_LEN
 
-        if pos + 2 > len(payload):
+        # Проверяем тип TLS handshake.
+        if payload[pos] != TLS_HANDSHAKE_CLIENT_HELLO:
             return None
-        cs_len = _U16.unpack_from(payload, pos)[0]
-        pos += 2 + cs_len
 
-        if pos + 1 > len(payload):
-            return None
-        cm_len = payload[pos]
-        pos += 1 + cm_len
+        # Длина handshake — 3 байта.
+        handshake_len = (
+            (payload[pos + 1] << 16)
+            | (payload[pos + 2] << 8)
+            | payload[pos + 3]
+        )
 
-        if pos + 2 > len(payload):
+        handshake_end = pos + TLS_HANDSHAKE_HEADER_LEN + handshake_len
+
+        if handshake_end > record_end:
             return None
-        ext_total_len = _U16.unpack_from(payload, pos)[0]
+
+        pos += TLS_HANDSHAKE_HEADER_LEN
+
+        # Legacy version + Random.
+        fixed_len = (
+            TLS_CLIENT_HELLO_VERSION_LEN
+            + TLS_CLIENT_HELLO_RANDOM_LEN
+        )
+
+        if pos + fixed_len > handshake_end or pos + fixed_len > data_end:
+            return None
+
+        pos += fixed_len
+
+        # Session ID.
+        if pos + 1 > handshake_end:
+            return None
+
+        session_id_len = payload[pos]
+        pos += 1
+
+        if (
+            session_id_len > 32
+            or pos + session_id_len > handshake_end
+            or pos + session_id_len > data_end
+        ):
+            return None
+
+        pos += session_id_len
+
+        # Cipher Suites.
+        if pos + 2 > handshake_end or pos + 2 > data_end:
+            return None
+
+        cipher_suites_len = _U16.unpack_from(payload, pos)[0]
         pos += 2
 
-        ext_end = pos + ext_total_len
+        if (
+            cipher_suites_len < 2
+            or cipher_suites_len % 2 != 0
+            or pos + cipher_suites_len > handshake_end
+            or pos + cipher_suites_len > data_end
+        ):
+            return None
+
+        pos += cipher_suites_len
+
+        # Compression Methods.
+        if pos + 1 > handshake_end or pos + 1 > data_end:
+            return None
+
+        compression_len = payload[pos]
+        pos += 1
+
+        if (
+            compression_len < 1
+            or pos + compression_len > handshake_end
+            or pos + compression_len > data_end
+        ):
+            return None
+
+        pos += compression_len
+
+        # Extensions.
+        if pos + 2 > handshake_end or pos + 2 > data_end:
+            return None
+
+        extensions_len = _U16.unpack_from(payload, pos)[0]
+        pos += 2
+
+        extensions_end = pos + extensions_len
+
+        if extensions_end != handshake_end:
+            return None
+
         has_ech = False
         sni = None
 
-        # ГЛАВНЫЙ ФИКС: ограничиваем цикл реальной длиной пакета (len(payload))
-        while pos + TLS_EXT_HEADER_LEN <= len(payload) and pos < ext_end:
+        while pos < min(extensions_end, data_end):
+            # Заголовок расширения: type + length.
+            if pos + TLS_EXT_HEADER_LEN > extensions_end or pos + TLS_EXT_HEADER_LEN > data_end:
+                break
+
             ext_type = _U16.unpack_from(payload, pos)[0]
             ext_len = _U16.unpack_from(payload, pos + 2)[0]
+            pos += TLS_EXT_HEADER_LEN
+
+            ext_end = pos + ext_len
+
+            if ext_end > extensions_end:
+                return None
+
+            if ext_end > data_end:
+                break
+
             if ext_type == TLS_ECH_EXT_TYPE:
                 has_ech = True
 
-            ext_limit = pos + TLS_EXT_HEADER_LEN + ext_len
-            pos += TLS_EXT_HEADER_LEN
+            elif ext_type == TLS_SNI_EXT_TYPE and sni is None:
+                # Server Name List.
+                if pos + 2 > ext_end or pos + 2 > data_end:
+                    break
 
-            if ext_type == TLS_SNI_EXT_TYPE and sni is None:
-                if pos + 5 > len(payload):
+                names_len = _U16.unpack_from(payload, pos)[0]
+                names_start = pos + 2
+                names_end = names_start + names_len
+
+                if names_end > ext_end:
                     return None
-                name_type = payload[pos + 2]
-                name_len = _U16.unpack_from(payload, pos + 3)[0]
-                host_off = pos + 5
 
-                # Проверяем, что имя не вылезает за реальный буфер
-                if name_type == 0 and name_len > 0:
-                    if host_off + name_len > len(payload):
+                if names_end > data_end:
+                    break
+
+                if names_end != ext_end:
+                    return None
+
+                name_pos = names_start
+
+                while name_pos < names_end:
+                    if name_pos + 3 > names_end:
                         return None
-                    sni = (host_off, payload[host_off:host_off + name_len])
 
-            pos = ext_limit
+                    if name_pos + 3 > data_end:
+                        break
+
+                    name_type = payload[name_pos]
+                    name_len = _U16.unpack_from(payload, name_pos + 1)[0]
+                    host_start = name_pos + 3
+                    host_end = host_start + name_len
+
+                    if host_end > names_end:
+                        return None
+
+                    if host_end > data_end:
+                        break
+
+                    if name_type == 0 and name_len > 0:
+                        sni = (
+                            host_start,
+                            payload[host_start:host_end],
+                        )
+                        break
+
+                    name_pos = host_end
+
+            pos = ext_end
 
         if has_ech:
             return ("ech", sni)
+
         return sni
 
     @staticmethod
