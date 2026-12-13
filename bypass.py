@@ -680,9 +680,6 @@ class DpiBypass:
             case ("flush_send", st, pk):
                 self._flush_as_is(st)
                 self._send_one(pk)
-            case ("flush_as_is_and_send", st, pk):
-                self._flush_as_is(st)
-                self._send_one(pk)
             case ("fragment_combined", st, comb, h_off, h_name):
                 # Берем копию первого пакета, подменяем payload на склеенный
                 p = self._clone_packet(st.packets[0])
@@ -813,11 +810,16 @@ class DpiBypass:
         """Определяет тип пакета и извлекает домен (SNI/Host)."""
         if not payload:
             return ("none", None)
+        
         if payload[0] == TLS_CONTENT_HANDSHAKE:
             return self._detect_tls(payload)
-        if (self._is_http_request_start(payload)
-                or self._is_http_request_partial(payload)):
+        
+        if (
+            self._is_http_request_start(payload)
+            or self._is_http_request_partial(payload)
+        ):
             return self._detect_http(payload)
+        
         return ("none", None)
 
     def _detect_tls(self, payload):
@@ -839,14 +841,17 @@ class DpiBypass:
         """Парсит HTTP-пакет, возвращая заголовок Host."""
         if self._is_http_request_partial(payload):
             return ("incomplete", None)
-        if not self._is_http_request_start(payload):
-            return ("none", None)
         host = self._http_host(payload)
+
         if host is not None:
             return ("match", host)
+        
         first_line_end = payload.find(CRLF)
         if first_line_end < 0:
+            if len(payload) < HTTP_HEADER_MAX_SCAN:
+                return ("incomplete", None)
             return ("none", None)
+
         if payload.find(CRLFCRLF, first_line_end,
                         first_line_end + HTTP_HEADER_MAX_SCAN) < 0:
             return ("incomplete", None)
