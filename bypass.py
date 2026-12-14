@@ -826,21 +826,28 @@ class DpiBypass:
         """Парсит TLS-пакет, возвращая SNI или флаг ECH."""
         if len(payload) < TLS_RECORD_HEADER_LEN + 1:
             return ("incomplete", None)
+        
         if not self._is_tls_clienthello_start(payload):
             return ("none", None)
+        
         sni = self._tls_sni(payload)
+
         if sni is not None:
             if sni[0] == "ech":        
                 return ("ech", sni[1])
+            
             return ("match", sni)
+        
         if self._tls_record_incomplete(payload):
             return ("incomplete", None)
+        
         return ("none", None)
 
     def _detect_http(self, payload):
         """Парсит HTTP-пакет, возвращая заголовок Host."""
         if self._is_http_request_partial(payload):
             return ("incomplete", None)
+        
         host = self._http_host(payload)
 
         if host is not None:
@@ -852,9 +859,12 @@ class DpiBypass:
                 return ("incomplete", None)
             return ("none", None)
 
-        if payload.find(CRLFCRLF, first_line_end,
-                        first_line_end + HTTP_HEADER_MAX_SCAN) < 0:
+        if payload.find(
+            CRLFCRLF,
+            first_line_end,
+            first_line_end + HTTP_HEADER_MAX_SCAN) < 0:
             return ("incomplete", None)
+        
         return ("none", None)
 
     def _host_matches(self, host):
@@ -905,9 +915,6 @@ class DpiBypass:
         )
 
         handshake_end = pos + TLS_HANDSHAKE_HEADER_LEN + handshake_len
-
-        if handshake_end > record_end:
-            return None
 
         pos += TLS_HANDSHAKE_HEADER_LEN
 
