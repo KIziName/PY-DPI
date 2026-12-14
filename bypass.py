@@ -747,7 +747,7 @@ class DpiBypass:
             if m.startswith(payload):
                 return True
         return False
-
+    
     @staticmethod
     def _http_host(payload):
         """Извлекает заголовок Host из HTTP-запроса."""
