@@ -144,6 +144,7 @@ class RuntimeConfig:
     worker_join_timeout_s: float = 1.5
     recv_join_timeout_s: float = 1.0
     queue_get_timeout_s: float = 0.2
+    
     queue_put_timeout_s: float = 0.3
     drain_get_timeout_s: float = 0.05
     worker_min_wait_s: float = 0.001
