@@ -833,14 +833,17 @@ class DpiBypass:
         sni = self._tls_sni(payload)
 
         if sni is not None:
-            if sni[0] == "ech":        
-                return ("ech", sni[1])
-            
+            if sni[0] == "ech":
+                if sni[1] is not None:
+                    return ("ech", sni[1])
+                # ECH есть, но SNI не найден — возможно, запись обрезана
+                if self._tls_record_incomplete(payload):
+                    return ("incomplete", None)
+                return ("ech", None)
             return ("match", sni)
-        
+
         if self._tls_record_incomplete(payload):
             return ("incomplete", None)
-        
         return ("none", None)
 
     def _detect_http(self, payload):

@@ -714,13 +714,23 @@ class DpiBypass:
     def _detect_tls(self, payload):
         if len(payload) < TLS_RECORD_HEADER_LEN + 1:
             return ("incomplete", None)
+        
         if not self._is_tls_clienthello_start(payload):
             return ("none", None)
+        
         sni = self._tls_sni(payload)
+
         if sni is not None:
             if sni[0] == "ech":
-                return ("ech", sni[1]) 
+                if sni[1] is not None:
+                    return ("ech", sni[1])
+                # ECH прочитан, но SNI не встретился до обрыва записи —
+                # возможно, ClientHello разбит на несколько пакетов.
+                if self._tls_record_incomplete(payload):
+                    return ("incomplete", None)
+                return ("ech", None)
             return ("match", sni)
+        
         if self._tls_record_incomplete(payload):
             return ("incomplete", None)
         return ("none", None)
