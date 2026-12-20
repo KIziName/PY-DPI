@@ -4,7 +4,7 @@ from dataclasses import dataclass
 # --- Информация о приложении ---
 APP_TITLE = "PY-DPI"
 APP_AUTHOR = "KiziName"
-APP_VERSION = "V1.5.3"
+APP_VERSION = "V1.5.4"
 APP_GITHUB = "https://github.com/KIziName/PY-DPI"
 
 # --- Тексты для окна с ошибкой прав администратора ---
@@ -100,7 +100,7 @@ MODES = (
     "triple_split", "triple_disorder",
     "fake+split", "fake+disorder"
 )
-MODES_SPLIT = ("random", "midsld")
+MODES_SPLIT = ("random", "midsld", "midsld_rand")
 
 
 @dataclass(frozen=True, slots=True)
@@ -280,7 +280,8 @@ DOCS_SECTIONS = (
     ("h1", "Параметры"),
     ("h2", "Split"),
     ("p", ("• random — точка разрыва выбирается случайно внутри домена.\n"
-        "• midsld — разрыв ровно в середине домена второго уровня.")),
+        "• midsld — разрыв ровно в середине домена второго уровня."
+        "• midsld_rand — как midsld, но со случайным смещением ±1–2 байта ")),
     ("h2", "TTL фейка"),
     ("p", ("Время жизни фейкового пакета (1–6). Значение должно быть "
         "достаточным, чтобы DPI увидел пакет, но недостаточным, "

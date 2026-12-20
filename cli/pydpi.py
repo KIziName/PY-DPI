@@ -42,7 +42,7 @@ except ImportError:
 
 
 APP_TITLE = "PY-DPI"
-APP_VERSION = "V1.5.3-CLI"
+APP_VERSION = "V1.5.4-CLI"
 
 PORT_HTTP = 80
 PORT_HTTPS = 443
@@ -100,7 +100,7 @@ MODES = (
     "triple_split", "triple_disorder",
     "fake+split", "fake+disorder"
 )
-MODES_SPLIT = ("random", "midsld")
+MODES_SPLIT = ("random", "midsld", "midsld_rand")
 
 # Белые списки локальных IP (их не трогаем)
 IP_WHITELIST_V4 = (
@@ -660,6 +660,7 @@ class DpiBypass:
     def _http_host(payload):
         if not payload:
             return None
+        
         first_line_end = payload.find(CRLF)
         if first_line_end < 0:
             return None
@@ -671,22 +672,31 @@ class DpiBypass:
                         first_line_end + HTTP_HEADER_MAX_SCAN)
 
         pos = first_line_end + 2
+
         while pos <= hdr_end:
             line_end = payload.find(CRLF, pos)
             if line_end < 0 or line_end > hdr_end:
                 return None
             if line_end == pos:
                 return None
-            if payload[pos:pos + len(HOST_HEADER)].lower() == HOST_HEADER:
+            
+            if (line_end - pos >= len(HOST_HEADER)
+                    and payload[pos] in (0x48, 0x68)
+                    and payload[pos:pos + len(HOST_HEADER)].lower() == HOST_HEADER):
+                
                 value_start = pos + len(HOST_HEADER)
+
                 while (value_start < line_end
                     and payload[value_start:value_start + 1] in (b" ", b"\t")):
                     value_start += 1
+
                 value_end = line_end
                 while (value_end > value_start
                     and payload[value_end - 1:value_end] in (b" ", b"\t")):
                     value_end -= 1
+
                 host_bytes = payload[value_start:value_end]
+
                 if host_bytes.startswith(b"["):
                     close = host_bytes.find(b"]")
                     if close >= 0:
@@ -695,10 +705,13 @@ class DpiBypass:
                     sep = host_bytes.find(HOST_PORT_SEP)
                     if sep >= 0:
                         host_bytes = host_bytes[:sep]
+
                 if not host_bytes:
                     return None
                 return (value_start, host_bytes)
+            
             pos = line_end + 2
+
         return None
 
     def _detect_host(self, payload):
@@ -986,12 +999,20 @@ class DpiBypass:
         return mid
 
     def _split_offset_for_match(self, host_off, hostname):
+        """Определяет индекс байта для разрыва пакета."""
         h = hostname.rstrip(b".")
         mode = self.cfg.split_pos
-        if mode == "midsld":
+        
+        if mode in ("midsld", "midsld_rand"):
             rel = self._midsld_offset(h)
             if rel is not None:
+                if mode == "midsld_rand":
+                    jitter = random.choice((-2, -1, 1, 2))
+                    cand = rel + jitter
+                    if 0 < cand < len(h):
+                        return host_off + cand
                 return host_off + rel
+            
         n = len(h)
         if n >= 2:
             return host_off + random.randint(1, n - 1)
