@@ -268,9 +268,9 @@ class DpiBypass:
             if not d:
                 continue
             try:
-                b = d.encode("idna") # Поддержка кириллических доменов
-            except Exception:
-                b = d.encode("ascii", "ignore")
+                b = d.encode("ascii")
+            except UnicodeEncodeError:
+                continue
             if b:
                 self.domains.add(b)
 
@@ -559,7 +559,7 @@ class DpiBypass:
                         action = ("flush_fresh", state, key, packet, payload)
                     else:
                         kind, data = self._detect_host(combined)
-                        if kind == "match":
+                        if kind == "match" or (kind == "ech" and data is not None):
                             host_off, hostname = data
                             del self._pending[key]
                             if not (self.bypass_all
@@ -588,9 +588,6 @@ class DpiBypass:
                 self._flush_as_is(st)
                 self._dispatch_fresh(k, pk, pl)
             case ("flush_send", st, pk):
-                self._flush_as_is(st)
-                self._send_one(pk)
-            case ("flush_as_is_and_send", st, pk):
                 self._flush_as_is(st)
                 self._send_one(pk)
             case ("fragment_combined", st, comb, h_off, h_name):
@@ -672,6 +669,7 @@ class DpiBypass:
                         first_line_end + HTTP_HEADER_MAX_SCAN)
 
         pos = first_line_end + 2
+        hl = len(HOST_HEADER)
 
         while pos <= hdr_end:
             line_end = payload.find(CRLF, pos)
@@ -680,11 +678,10 @@ class DpiBypass:
             if line_end == pos:
                 return None
             
-            if (line_end - pos >= len(HOST_HEADER)
+            if (line_end - pos >= hl
                     and payload[pos] in (0x48, 0x68)
-                    and payload[pos:pos + len(HOST_HEADER)].lower() == HOST_HEADER):
-                
-                value_start = pos + len(HOST_HEADER)
+                    and payload[pos:pos + hl].lower() == HOST_HEADER):
+                value_start = pos + hl
 
                 while (value_start < line_end
                     and payload[value_start:value_start + 1] in (b" ", b"\t")):

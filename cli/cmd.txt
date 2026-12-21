@@ -28,6 +28,9 @@ python pydpi.py start --mode disorder --split midsld
 # Split + случайная точка разрыва
 python pydpi.py start --mode split --split random
 
+# Disorder + разрыв около середины SLD со случайным смещением ±1–2 байта
+python pydpi.py start --mode disorder --split midsld_rand
+
 # Fake + split (рекомендуется, если disorder не пробивает)
 python pydpi.py start --mode fake+split
 
@@ -94,14 +97,17 @@ python pydpi.py start --mode triple_split
 # 4. Triple Disorder (разбиение на 3 части в обратном порядке)
 python pydpi.py start --mode triple_disorder
 
-# 5. Fake + split (когда обычный split не проходит)
+# 5. Disorder + разрыв около середины SLD со случайным смещением ±1–2 байта
+python pydpi.py start --mode disorder --split midsld_rand
+
+# 6. Fake + split (когда обычный split не проходит)
 python pydpi.py start --mode fake+split
 
-# 6. Fake + disorder (наиболее агрессивный)
+# 7. Fake + disorder (наиболее агрессивный)
 python pydpi.py start --mode fake+disorder --ttl 2 --repeats 2
 
-# 7. То же, но с random-точкой разреза (если midsld детектится)
+# 8. То же, но с random-точкой разреза (если midsld детектится)
 python pydpi.py start --mode fake+disorder --ttl 2 --repeats 2 --split random
 
-# 8. Если совсем ничего — обход всего
+# 9. Если совсем ничего — обход всего
 python pydpi.py start --all --mode fake+disorder --ttl 2 --repeats 3
