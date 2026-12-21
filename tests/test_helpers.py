@@ -144,8 +144,8 @@ class TestNoRealDomainInFake(unittest.TestCase):
         # 200 итераций: для label_len==1 (x.com) вероятность коллизии 1/26,
         # за 200 итераций старый код упал бы с шансом ~99.96%.
         for host in (b"discord.com", b"www.youtube.com", b"x.com",
-                     b"github.com", b"api.telegram.org",
-                     b"www.yandex.ru"):
+                    b"github.com", b"api.telegram.org",
+                    b"www.yandex.ru"):
             for _ in range(200):
                 fake = DpiBypass._make_fake(host, 0, host, b"com")
                 if fake is not None:
@@ -166,7 +166,7 @@ class TestNoRealDomainInFake(unittest.TestCase):
 
     def test_fake_structure(self):
         for host in (b"discord.com", b"www.youtube.com",
-                     b"api.telegram.org", b"www.yandex.ru"):
+                    b"api.telegram.org", b"www.yandex.ru"):
             fake = DpiBypass._make_fake(host, 0, host, b"com")
             if fake is not None:
                 label, _, tld = fake.rpartition(b".")

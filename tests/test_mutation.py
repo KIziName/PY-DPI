@@ -4,7 +4,6 @@ from dataclasses import replace
 from unittest.mock import MagicMock
 
 from bypass import DpiBypass
-from config import SEQ_MASK
 
 
 class _MutableTCP:
@@ -159,7 +158,7 @@ class TestSendFakes(unittest.TestCase):
 
     def _make_bp(self, ttl=5, repeats=3, badsum=False):
         cfg = replace(DpiBypass([], "split", lambda m: None).cfg,
-                      fake_ttl=ttl, fake_repeats=repeats, fake_badsum=badsum)
+                    fake_ttl=ttl, fake_repeats=repeats, fake_badsum=badsum)
         return DpiBypass([], "fake+split", lambda m: None, config=cfg)
 
     def test_repeats_and_ttl(self):

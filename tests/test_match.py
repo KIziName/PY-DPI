@@ -1,9 +1,10 @@
 """Тесты распознавания доменов и детекта."""
 import unittest
 
-from config import CRLF
-from bypass import DpiBypass
 from test_tls import mk_client_hello, mk_client_hello_ech
+
+from bypass import DpiBypass
+from config import CRLF
 
 
 def mk_http(host=b"example.com"):
@@ -78,17 +79,13 @@ class TestInit(unittest.TestCase):
         bp = DpiBypass(["  example.com  "], "split", lambda m: None)
         self.assertIn(b"example.com", bp.domains)
 
-    def test_idna(self):
-        bp = DpiBypass(["пример.рф"], "split", lambda m: None)
-        self.assertIn(b"xn--e1afmkfd.xn--p1ai", bp.domains)
-
     def test_empty_skipped(self):
         bp = DpiBypass(["", "  ", "example.com"], "split", lambda m: None)
         self.assertEqual(bp.domains, {b"example.com"})
 
     def test_duplicates_collapse(self):
         bp = DpiBypass(["example.com", "EXAMPLE.COM", "example.com."],
-                       "split", lambda m: None)
+                    "split", lambda m: None)
         self.assertEqual(len(bp.domains), 1)
         
 

@@ -1,8 +1,8 @@
 """Тесты HTTP-парсера."""
 import unittest
 
-from config import CRLF
 from bypass import DpiBypass
+from config import CRLF
 
 
 def mk_http(host=b"example.com"):
@@ -24,7 +24,7 @@ class TestHttpHost(unittest.TestCase):
 
     def test_trailing_spaces(self):
         req = (b"GET / HTTP/1.1" + CRLF
-               + b"Host:   a.com   " + CRLF + CRLF)
+            + b"Host:   a.com   " + CRLF + CRLF)
         self.assertEqual(DpiBypass._http_host(req)[1], b"a.com")
 
     def test_case_insensitive(self):
@@ -48,7 +48,7 @@ class TestHttpMethod(unittest.TestCase):
 
     def test_all_methods(self):
         for m in (b"GET", b"POST", b"HEAD", b"PUT", b"DELETE",
-                  b"OPTIONS", b"PATCH", b"CONNECT", b"TRACE", b"PRI"):
+                b"OPTIONS", b"PATCH", b"CONNECT", b"TRACE", b"PRI"):
             self.assertTrue(DpiBypass._is_http_request_start(m + b" "))
 
     def test_not_method(self):
@@ -62,19 +62,19 @@ class TestHttpHostEdge(unittest.TestCase):
 
     def test_tab_whitespace(self):
         req = (b"GET / HTTP/1.1" + CRLF
-               + b"Host:\ta.com\t" + CRLF + CRLF)
+            + b"Host:\ta.com\t" + CRLF + CRLF)
         self.assertEqual(DpiBypass._http_host(req)[1], b"a.com")
 
     def test_first_host_wins(self):
         req = (b"GET / HTTP/1.1" + CRLF
-               + b"Host: a.com" + CRLF
-               + b"Host: b.com" + CRLF + CRLF)
+            + b"Host: a.com" + CRLF
+            + b"Host: b.com" + CRLF + CRLF)
         self.assertEqual(DpiBypass._http_host(req)[1], b"a.com")
 
     def test_host_is_not_first_header(self):
         req = (b"GET / HTTP/1.1" + CRLF
-               + b"User-Agent: x" + CRLF
-               + b"Host: a.com" + CRLF + CRLF)
+            + b"User-Agent: x" + CRLF
+            + b"Host: a.com" + CRLF + CRLF)
         self.assertEqual(DpiBypass._http_host(req)[1], b"a.com")
 
 
