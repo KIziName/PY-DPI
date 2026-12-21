@@ -94,9 +94,9 @@ class DpiBypass:
             if not d:
                 continue
             try:
-                b = d.encode("idna")  # Поддержка кириллических доменов
-            except Exception:
-                b = d.encode("ascii", "ignore")
+                b = d.encode("ascii")
+            except UnicodeEncodeError:
+                continue
             if b:
                 self.domains.add(b)
 
@@ -646,7 +646,7 @@ class DpiBypass:
                         action = ("flush_fresh", state, key, packet, payload)
                     else:
                         kind, data = self._detect_host(combined)
-                        if kind == "match":
+                        if kind == "match" or (kind == "ech" and data is not None):
                             host_off, hostname = data
                             del self._pending[key]
                             if not (self.bypass_all
@@ -765,6 +765,7 @@ class DpiBypass:
                         first_line_end + HTTP_HEADER_MAX_SCAN)
 
         pos = first_line_end + 2
+        hl = len(HOST_HEADER)
 
         while pos <= hdr_end:
             line_end = payload.find(CRLF, pos)
@@ -773,8 +774,10 @@ class DpiBypass:
             if line_end == pos:
                 return None
 
-            if payload[pos:pos + len(HOST_HEADER)].lower() == HOST_HEADER:
-                value_start = pos + len(HOST_HEADER)
+            if (line_end - pos >= hl
+                    and payload[pos] in (0x48, 0x68)
+                    and payload[pos:pos + hl].lower() == HOST_HEADER):
+                value_start = pos + hl
 
                 while (value_start < line_end
                     and payload[value_start:value_start + 1] in (b" ", b"\t")):
@@ -833,14 +836,17 @@ class DpiBypass:
         sni = self._tls_sni(payload)
 
         if sni is not None:
-            if sni[0] == "ech":        
-                return ("ech", sni[1])
-            
+            if sni[0] == "ech":
+                if sni[1] is not None:
+                    return ("ech", sni[1])
+                # ECH есть, но SNI не найден — возможно, запись обрезана
+                if self._tls_record_incomplete(payload):
+                    return ("incomplete", None)
+                return ("ech", None)
             return ("match", sni)
-        
+
         if self._tls_record_incomplete(payload):
             return ("incomplete", None)
-        
         return ("none", None)
 
     def _detect_http(self, payload):
@@ -1094,9 +1100,15 @@ class DpiBypass:
         """Определяет индекс байта для разрыва пакета."""
         h = hostname.rstrip(b".")
         mode = self.cfg.split_pos
-        if mode == "midsld":
+
+        if mode in ("midsld", "midsld_rand"):
             rel = self._midsld_offset(h)
             if rel is not None:
+                if mode == "midsld_rand":
+                    jitter = random.choice((-2, -1, 1, 2))
+                    cand = rel + jitter
+                    if 0 < cand < len(h):
+                        return host_off + cand
                 return host_off + rel
         # Фолбэк — случайная точка внутри имени
         n = len(h)

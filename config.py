@@ -4,7 +4,7 @@ from dataclasses import dataclass
 # --- Информация о приложении ---
 APP_TITLE = "PY-DPI"
 APP_AUTHOR = "KiziName"
-APP_VERSION = "V1.5.3"
+APP_VERSION = "V1.5.4"
 APP_GITHUB = "https://github.com/KIziName/PY-DPI"
 
 # --- Тексты для окна с ошибкой прав администратора ---
@@ -33,11 +33,13 @@ HTTP_HEADER_MAX_SCAN = 8192 # Максимальный размер заголо
 TLS_CONTENT_HANDSHAKE = 0x16
 TLS_HANDSHAKE_CLIENT_HELLO = 0x01
 TLS_SNI_EXT_TYPE = 0x0000
-TLS_ECH_EXT_TYPE = 0xfe0d         # Encrypted Client Hello
+TLS_ECH_EXT_TYPE = 0xfe0d
+
 TLS_RECORD_HEADER_LEN = 5
 TLS_HANDSHAKE_HEADER_LEN = 4 
 TLS_CLIENT_HELLO_VERSION_LEN = 2 
-TLS_CLIENT_HELLO_RANDOM_LEN = 32      
+TLS_CLIENT_HELLO_RANDOM_LEN = 32 
+
 TLS_EXT_HEADER_LEN = 4
 TLS_MIN_CLIENTHELLO_LEN = 43
 
@@ -98,7 +100,7 @@ MODES = (
     "triple_split", "triple_disorder",
     "fake+split", "fake+disorder"
 )
-MODES_SPLIT = ("random", "midsld")
+MODES_SPLIT = ("random", "midsld", "midsld_rand")
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,6 +146,7 @@ class RuntimeConfig:
     worker_join_timeout_s: float = 1.5
     recv_join_timeout_s: float = 1.0
     queue_get_timeout_s: float = 0.2
+    
     queue_put_timeout_s: float = 0.3
     drain_get_timeout_s: float = 0.05
     worker_min_wait_s: float = 0.001
@@ -277,7 +280,8 @@ DOCS_SECTIONS = (
     ("h1", "Параметры"),
     ("h2", "Split"),
     ("p", ("• random — точка разрыва выбирается случайно внутри домена.\n"
-        "• midsld — разрыв ровно в середине домена второго уровня.")),
+        "• midsld — разрыв ровно в середине домена второго уровня.\n"
+        "• midsld_rand — как midsld, но со случайным смещением ±1–2 байта ")),
     ("h2", "TTL фейка"),
     ("p", ("Время жизни фейкового пакета (1–6). Значение должно быть "
         "достаточным, чтобы DPI увидел пакет, но недостаточным, "

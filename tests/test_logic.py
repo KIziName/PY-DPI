@@ -3,8 +3,9 @@ import time
 import unittest
 from unittest.mock import MagicMock
 
-from bypass import DpiBypass, PendingState
 from test_tls import mk_client_hello
+
+from bypass import DpiBypass, PendingState
 from config import SEQ_MASK
 
 

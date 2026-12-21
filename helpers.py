@@ -7,6 +7,7 @@ def is_admin():
     try:
         return ctypes.windll.shell32.IsUserAnAdmin() != 0
     except Exception:
+        
         return False
 
 
@@ -18,4 +19,5 @@ def on_ui(func):
             self.ui_queue.put_nowait((func, args, kwargs))
         except Exception:
             pass
+
     return wrapper
