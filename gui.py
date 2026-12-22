@@ -18,7 +18,9 @@ from config import (
     APP_GITHUB,
     APP_TITLE,
     APP_VERSION,
+    APPDATA_DIR_NAME,
     AUTO_TEST_CDN_DOMAINS,
+    AUTO_TEST_CRITICAL_HOSTS,
     AUTO_TEST_HOST,
     AUTO_TEST_INIT_DELAY,
     AUTO_TEST_MODES,
@@ -28,9 +30,16 @@ from config import (
     DEFAULT_DOMAINS,
     DNS_CHECK_DOMAINS,
     DOCS_SECTIONS,
+    DOMAIN_MAX_LEN,
+    DOMAIN_MIN_LEN,
+    DOMAIN_REGEX,
+    DOMAINS_FILENAME,
+    FAKE_REPEATS_MAX,
+    FAKE_REPEATS_MIN,
     MODES,
     MODES_SPLIT,
     RT,
+    SETTINGS_FILENAME,
     THEMES,
     TTL_MAX,
     TTL_MIN,
@@ -136,7 +145,7 @@ class App:
         ttk.Label(opts, text="Fake-повторы:").pack(side=tk.LEFT, padx=(10, 0))
         self.repeats_var = tk.StringVar(value=str(CONFIG.fake_repeats))
         self.repeats_spin = ttk.Spinbox(
-            opts, from_=1, to=5, width=3,
+            opts, from_=FAKE_REPEATS_MIN, to=FAKE_REPEATS_MAX, width=3,
             textvariable=self.repeats_var)
         self.repeats_spin.pack(side=tk.LEFT, padx=5)
 
@@ -360,11 +369,12 @@ class App:
         """Возвращает путь к файлу настроек в AppData."""
         appdata = os.environ.get('APPDATA')
         if appdata:
-            base_dir = os.path.join(appdata, 'PY-DPI')
+            base_dir = os.path.join(appdata, APPDATA_DIR_NAME)
         else:
-            base_dir = os.path.join(os.path.expanduser('~'), '.config', 'PY-DPI')
+            base_dir = os.path.join(os.path.expanduser('~'), '.config',
+                                    APPDATA_DIR_NAME)
         os.makedirs(base_dir, exist_ok=True)
-        return os.path.join(base_dir, 'settings.json')
+        return os.path.join(base_dir, SETTINGS_FILENAME)
 
     
     def _load_settings(self):
@@ -405,7 +415,7 @@ class App:
             # Повторы
             repeats = data.get("repeats")
             if isinstance(repeats, int) and not isinstance(repeats, bool):  # noqa: SIM102
-                if 1 <= repeats <= 5:
+                if FAKE_REPEATS_MIN <= repeats <= FAKE_REPEATS_MAX:
                     self.repeats_var.set(str(repeats))
 
             # Булевы параметры
@@ -436,7 +446,7 @@ class App:
         # Валидация повторов
         try:
             repeats = int(self.repeats_var.get())
-            if not 1 <= repeats <= 5:
+            if not FAKE_REPEATS_MIN <= repeats <= FAKE_REPEATS_MAX:
                 repeats = CONFIG.fake_repeats
         except (ValueError, TypeError):
             repeats = CONFIG.fake_repeats
@@ -487,13 +497,12 @@ class App:
         """Возвращает путь к файлу доменов в папке AppData."""
         appdata = os.environ.get('APPDATA')
         if appdata:
-            base_dir = os.path.join(appdata, 'PY-DPI')
+            base_dir = os.path.join(appdata, APPDATA_DIR_NAME)
         else:
-            # Фолбэк, если вдруг AppData нет 
-            base_dir = os.path.join(os.path.expanduser('~'), '.config', 'PY-DPI')
-            
+            base_dir = os.path.join(os.path.expanduser('~'), '.config',
+                                    APPDATA_DIR_NAME)
         os.makedirs(base_dir, exist_ok=True)
-        return os.path.join(base_dir, 'domains.txt')
+        return os.path.join(base_dir, DOMAINS_FILENAME)
 
     
     def _load_domains(self):
@@ -560,12 +569,12 @@ class App:
         # 3. Отрезаем пути, порты и якоря (всё, что после /, :, ?)
         d = re.split(r'[/:?#]', d, maxsplit=1)[0]
         
-        # 4. Проверка длины (стандарт DNS - до 253 символов)
-        if len(d) > 253 or len(d) < 4:
+        # 4. Проверка длины (стандарт DNS)
+        if len(d) > DOMAIN_MAX_LEN or len(d) < DOMAIN_MIN_LEN:
             return None
-            
-        # 5. Строгая проверка регуляркой:
-        if re.match(r'^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$', d):
+
+        # 5. Строгая проверка регуляркой
+        if re.match(DOMAIN_REGEX, d):
             return d
             
         return None
@@ -1062,18 +1071,36 @@ class App:
                 return
             ttl = CONFIG.fake_ttl
 
+        # Предупреждение при высоком TTL в fake-режимах
+        if ttl > 6 and mode.startswith("fake"):
+            ok = messagebox.askyesno(
+                "Высокий TTL",
+                f"TTL = {ttl} (> 6).\n\n"
+                "Это допустимо, только если и DPI, и сервер находятся "
+                "далеко.\n\n"
+                "Если сервер близко (CDN, VPN, локальный кэш "
+                "провайдера) — фейк-пакет долетит до сервера и может "
+                "сломать соединение. Спасает только битая сумма фейка "
+                "(badsum), но и она не гарантия на 100%.\n\n"
+                f"Продолжить с TTL = {ttl}?")
+            if not ok:
+                return
+
         split_pos = self.split_var.get()
+
         if split_pos not in MODES_SPLIT:
             split_pos = CONFIG.split_pos
 
         try:
             repeats = int(self.repeats_var.get())
-            if not 1 <= repeats <= 5:
+            if not FAKE_REPEATS_MIN <= repeats <= FAKE_REPEATS_MAX:
                 raise ValueError
         except ValueError:
             if mode.startswith("fake"):
                 messagebox.showerror(
-                    "Ошибка", "Fake-повторов должно быть 1..5")
+                    "Ошибка",
+                    f"Fake-повторов должно быть "
+                    f"{FAKE_REPEATS_MIN}..{FAKE_REPEATS_MAX}")
                 return
             repeats = CONFIG.fake_repeats
 
@@ -1528,18 +1555,22 @@ class App:
                 engine.mode = mode # МЕНЯЕМ РЕЖИМ НА ЛЕТУ
                 time.sleep(AUTO_TEST_SWITCH_DELAY)
 
-                success = False
-                elapsed = 99.0
+                success = True
+                elapsed = 0.0
 
-                try:
-                    t0 = time.time()
-                    context = ssl.create_default_context()
-                    with socket.create_connection((target_host, 443), timeout=AUTO_TEST_TIMEOUT) as sock:  # noqa: SIM117
-                        with context.wrap_socket(sock, server_hostname=target_host):
-                            success = True
-                            elapsed = time.time() - t0
-                except Exception:
-                    success = False
+                for host in AUTO_TEST_CRITICAL_HOSTS:
+                    try:
+                        t0 = time.time()
+                        context = ssl.create_default_context()
+                        with socket.create_connection((host, 443), timeout=AUTO_TEST_TIMEOUT) as sock:  # noqa: SIM117
+                            with context.wrap_socket(sock, server_hostname=host):
+                                elapsed += time.time() - t0
+                    except Exception:
+                        success = False
+                        break
+
+                if not success:
+                    elapsed = 99.0
 
                 if success:
                     log(f"✅ {mode} работает! (Время: {elapsed:.2f} сек)", "ok")

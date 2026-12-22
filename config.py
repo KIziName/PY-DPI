@@ -4,7 +4,7 @@ from dataclasses import dataclass
 # --- Информация о приложении ---
 APP_TITLE = "PY-DPI"
 APP_AUTHOR = "KiziName"
-APP_VERSION = "V1.5.4"
+APP_VERSION = "V1.5.5"
 APP_GITHUB = "https://github.com/KIziName/PY-DPI"
 
 # --- Тексты для окна с ошибкой прав администратора ---
@@ -64,7 +64,7 @@ SEQ_HALF = 0x7FFFFFFF
 
 # --- Ограничения TTL для фейков ---
 TTL_MIN = 1
-TTL_MAX = 6
+TTL_MAX = 16
 
 # --- Разделители и спецсимволы ---
 CRLF = b"\r\n"
@@ -205,7 +205,8 @@ AUTO_TEST_MODES = [
 ]
 
 AUTO_TEST_HOST = "youtube.com"   # Сайт, на котором тестируем соединение
-AUTO_TEST_CDN_DOMAINS = ["googlevideo.com", "ytimg.com", "ggpht.com"]
+AUTO_TEST_CDN_DOMAINS = ["googlevideo.com", "youtubei.googleapis.com", "ytimg.com", "ggpht.com"]
+AUTO_TEST_CRITICAL_HOSTS = ["youtube.com", "www.youtube.com"]
 AUTO_TEST_INIT_DELAY = 2.0        # Секунд на инициализацию WinDivert
 AUTO_TEST_SWITCH_DELAY = 0.5      # Секунд на переключение режима
 AUTO_TEST_TIMEOUT = 5             # Таймаут подключения 
@@ -236,17 +237,33 @@ THEMES = {
 
 # --- Домены для авто-проверки подмены DNS при запуске ---
 DNS_CHECK_DOMAINS = (
-    "youtube.com",
-    "googlevideo.com",
+    "youtube.com",       
+    "googlevideo.com",   
     "instagram.com",
-    "facebook.com",
-    "x.com",
-    "discord.com",
-    "telegram.org",
-    "tiktok.com",
-    "openai.com",
+    "facebook.com",          
+    "x.com",            
+    "discord.com",     
+    "telegram.org",      
+    "tiktok.com",      
+    "rutracker.org",     
+    "torproject.org",   
+    "openai.com",      
     "github.com",
 )
+
+# --- Валидация доменов (GUI) ---
+DOMAIN_MAX_LEN = 253
+DOMAIN_MIN_LEN = 4
+DOMAIN_REGEX = r'^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$'
+
+# --- Валидация fake-повторов (GUI) ---
+FAKE_REPEATS_MIN = 1
+FAKE_REPEATS_MAX = 5
+
+# --- Пути AppData (GUI) ---
+APPDATA_DIR_NAME = "PY-DPI"
+SETTINGS_FILENAME = "settings.json"
+DOMAINS_FILENAME = "domains.txt"
 
 # --- Тексты для окна "Документация" в GUI ---
 DOCS_SECTIONS = (
@@ -283,9 +300,14 @@ DOCS_SECTIONS = (
         "• midsld — разрыв ровно в середине домена второго уровня.\n"
         "• midsld_rand — как midsld, но со случайным смещением ±1–2 байта ")),
     ("h2", "TTL фейка"),
-    ("p", ("Время жизни фейкового пакета (1–6). Значение должно быть "
+    ("p", ("Время жизни фейкового пакета (1–16). Значение должно быть "
         "достаточным, чтобы DPI увидел пакет, но недостаточным, "
-        "чтобы он дошёл до сервера.")),
+        "чтобы он дошёл до сервера.\n"
+        "• 1–3 — DPI близко, сервер далеко (обычно хватает).\n"
+        "• 4–6 — универсальный дефолт (DPI на 1–5 хопах, сервер дальше).\n"
+        "• 7–16 — только если и DPI, и сервер далеко. "
+        "Риск: при близком сервере фейк долетит и может сломать "
+        "соединение — спасает включение битой суммы фейка.")),
     ("h2", "Fake-повторы"),
     ("p", ("Сколько раз отправлять фейковый пакет (1–5). Больше — "
         "надёжнее, но заметнее для DPI.")),

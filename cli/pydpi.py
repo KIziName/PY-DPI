@@ -42,7 +42,7 @@ except ImportError:
 
 
 APP_TITLE = "PY-DPI"
-APP_VERSION = "V1.5.4-CLI"
+APP_VERSION = "V1.5.5-CLI"
 PORT_HTTP = 80
 PORT_HTTPS = 443
 
@@ -91,7 +91,9 @@ HOST_HEADER = b"host:"
 HOST_PORT_SEP = b":"
 DOT_BYTE = 0x2E
 
-TTL_MIN, TTL_MAX = 1, 6
+# --- Ограничения TTL для фейков ---
+TTL_MIN = 1
+TTL_MAX = 16
 
 # Обновленный список режимов (добавлены triple)
 MODES = (
@@ -115,7 +117,9 @@ _WHITELIST_V4_NETS = tuple(ipaddress.ip_network(c) for c in IP_WHITELIST_V4)
 _WHITELIST_V6_NETS = tuple(ipaddress.ip_network(c) for c in IP_WHITELIST_V6)
 
 AUTO_TEST_HOST = "youtube.com"
-AUTO_TEST_CDN_DOMAINS = ["googlevideo.com", "ytimg.com", "ggpht.com"]
+AUTO_TEST_CDN_DOMAINS = ["googlevideo.com", "youtubei.googleapis.com", "ytimg.com", "ggpht.com"]
+# Домены, handshake к которым обязателен для «режим работает»
+AUTO_TEST_CRITICAL_HOSTS = ["youtube.com", "www.youtube.com"]
 
 AUTO_TEST_MODES = [
     "split", "disorder", "triple_split", 
@@ -221,11 +225,27 @@ DEFAULT_DOMAINS = (
 
 # Домены для проверки подмены DNS
 DNS_CHECK_DOMAINS = (
-    "youtube.com", "googlevideo.com", "instagram.com", "facebook.com",
-    "x.com", "discord.com", "telegram.org", "tiktok.com",
-    "openai.com", "github.com",
+    "youtube.com",       
+    "googlevideo.com",   
+    "instagram.com",
+    "facebook.com",          
+    "x.com",            
+    "discord.com",     
+    "telegram.org",      
+    "tiktok.com",      
+    "rutracker.org",     
+    "torproject.org",   
+    "openai.com",      
+    "github.com",
 )
 
+# --- Валидация fake-повторов ---
+FAKE_REPEATS_MIN = 1
+FAKE_REPEATS_MAX = 5
+
+# --- Пути AppData ---
+APPDATA_DIR_NAME = "PY-DPI"
+DOMAINS_FILENAME = "domains.txt"
 
 def is_admin() -> bool:
     """Проверка прав администратора (Windows)"""
@@ -1385,10 +1405,11 @@ def get_appdata_domains_path():
     """Возвращает путь к файлу доменов в AppData (как в GUI)."""
     appdata = os.environ.get('APPDATA')
     if appdata:
-        base_dir = os.path.join(appdata, 'PY-DPI')
+        base_dir = os.path.join(appdata, APPDATA_DIR_NAME)
     else:
-        base_dir = os.path.join(os.path.expanduser('~'), '.config', 'PY-DPI')
-    return os.path.join(base_dir, 'domains.txt')
+        base_dir = os.path.join(os.path.expanduser('~'), '.config',
+                                APPDATA_DIR_NAME)
+    return os.path.join(base_dir, DOMAINS_FILENAME)
 
 def load_domains(args):
     """Загружает домены. Приоритет: --domains-file > AppData > DEFAULT_DOMAINS."""
@@ -1463,8 +1484,8 @@ def build_config(args):
 def cmd_list_modes(_args):
     print("Режимы:", ", ".join(MODES))
     print("Split: ", ", ".join(MODES_SPLIT))
-    print(f"TTL:   {TTL_MIN}..{TTL_MAX}")
-    print("Repeats: 1..5")
+    print(f"TTL:     {TTL_MIN}..{TTL_MAX}")
+    print(f"Repeats: {FAKE_REPEATS_MIN}..{FAKE_REPEATS_MAX}")
     print()
     print("Примеры:")
     print("  pydpi.py start --mode disorder")
@@ -1676,6 +1697,7 @@ def cmd_auto(args):
     results = {}
     target_host = AUTO_TEST_HOST
     test_domains = [AUTO_TEST_HOST] + AUTO_TEST_CDN_DOMAINS
+    critical_hosts = AUTO_TEST_CRITICAL_HOSTS
     
     cfg = DpiConfig()
     start_mode = modes[0]
@@ -1693,19 +1715,23 @@ def cmd_auto(args):
             engine.mode = mode
             time.sleep(AUTO_TEST_SWITCH_DELAY)
             
-            success = False
-            elapsed = 99.0
+            success = True
+            elapsed = 0.0
             
-            try:
-                t0 = time.time()
-                context = ssl.create_default_context()
-                with socket.create_connection((target_host, 443), timeout=AUTO_TEST_TIMEOUT) as sock:
-                    with context.wrap_socket(sock, server_hostname=target_host):
-                        success = True
-                        elapsed = time.time() - t0
-            except Exception:
-                success = False
-                
+            for host in critical_hosts:
+                try:
+                    t0 = time.time()
+                    context = ssl.create_default_context()
+                    with socket.create_connection((host, 443), timeout=AUTO_TEST_TIMEOUT) as sock:
+                        with context.wrap_socket(sock, server_hostname=host):
+                            elapsed += time.time() - t0
+                except Exception:
+                    success = False
+                    break
+            
+            if not success:
+                elapsed = 99.0
+            
             if success:
                 print(f"✅ {mode} работает! (Время: {elapsed:.2f} сек)")
                 results[mode] = elapsed
@@ -1782,6 +1808,11 @@ def cmd_start(args):
     log(f"Split: {cfg.split_pos}, TTL={cfg.fake_ttl}, "
         f"repeats={cfg.fake_repeats}, badsum={cfg.fake_badsum}")
 
+    if cfg.fake_ttl > 6 and args.mode.startswith("fake"):
+        log("⚠ TTL > 6: только если и DPI, и сервер далеко. "
+            "При близком сервере (CDN, VPN, кэш) фейк долетит "
+            "и может сломать соединение.")
+
     t = threading.Thread(target=engine.run, daemon=True, name="pydpi-main")
     t.start()
 
@@ -1820,7 +1851,8 @@ def build_parser():
         sp.add_argument("--split", choices=MODES_SPLIT, default="midsld")
         sp.add_argument("--ttl", type=int, default=3,
                         choices=range(TTL_MIN, TTL_MAX + 1))
-        sp.add_argument("--repeats", type=int, default=1, choices=range(1, 6))
+        sp.add_argument("--repeats", type=int, default=1,
+                        choices=range(FAKE_REPEATS_MIN, FAKE_REPEATS_MAX + 1))
         sp.add_argument("--no-badsum", action="store_true",
                         help="не портить контрольную сумму фейка")
 
