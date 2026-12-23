@@ -360,6 +360,14 @@ DEFAULT_DOMAINS = (
     "periscope.tv", "pscp.tv", "vine.co", "twitpic.com",
     "tellapart.com", "twitterflightschool.com",
 
+    # ── Reddit ────────────────────────────────────
+    "reddit.com", "redd.it", "redditmedia.com",
+    "redditstatic.com",
+
+    # ── Twitch ────────────────────────────────────
+    "twitch.tv", "ttvnw.net", "jtvnw.net",
+    "twitchcdn.net", "live-video.net",
+
     # ── Discord ───────────────────────────────────
     "discord.com", "discordapp.com", "discordapp.net", "discord.gg",
     "discord.media", "discordactivities.com", "discord.new", "discord.gift",

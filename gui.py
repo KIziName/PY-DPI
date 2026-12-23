@@ -182,6 +182,7 @@ class App:
 
         # Переменная, где будет храниться актуальный список доменов
         self.current_domains = []
+        self.enabled_domains = set()
 
         # ── Лог ────────────────────────────────────────────────────────
         bot = ttk.LabelFrame(root, padding=5)
@@ -427,6 +428,16 @@ class App:
             if isinstance(bypass_all, bool):
                 self.bypass_all_var.set(bypass_all)
 
+            # Если параметр отсутствует (старый settings.json), включаем все.
+            enabled_domains = data.get("enabled_domains")
+            if isinstance(enabled_domains, list):
+                self.enabled_domains = {
+                    domain
+                    for domain in enabled_domains
+                    if isinstance(domain, str)
+                    and domain in self.current_domains
+                }
+
         except (OSError, json.JSONDecodeError, ValueError, TypeError) as e:
             self.log(f"⚠ Ошибка загрузки настроек: {e}")
 
@@ -472,7 +483,8 @@ class App:
             "split": split_pos,
             "repeats": repeats,
             "badsum": self.badsum_var.get(),
-            "bypass_all": self.bypass_all_var.get()
+            "bypass_all": self.bypass_all_var.get(),
+            "enabled_domains": sorted(self.enabled_domains)
         }
 
         try:
@@ -512,6 +524,7 @@ class App:
         if not os.path.exists(path):
             self.current_domains = list(DEFAULT_DOMAINS)
             self._save_domains_to_file()
+            self.enabled_domains = set(self.current_domains)
             return
 
         try:
@@ -529,6 +542,9 @@ class App:
         except (OSError, UnicodeError) as e:
             self.log(f"⚠ Ошибка чтения доменов: {e}")
             self.current_domains = list(DEFAULT_DOMAINS)
+
+        # При первом запуске все домены включены.
+        self.enabled_domains = set(self.current_domains)
 
     def _save_domains_to_file(self):
         """Атомарно сохраняет текущий список доменов в AppData."""
@@ -580,7 +596,7 @@ class App:
         return None
 
     def _open_domains_window(self):
-        """Открывает окно для массового добавления и удаления доменов."""
+        """Открывает окно управления списком и активностью доменов."""
         win = tk.Toplevel(self.root)
         win.title("Управление доменами")
         win.geometry(UI.dom_window_size)
@@ -591,130 +607,225 @@ class App:
         frame = ttk.Frame(win, padding=10)
         frame.pack(fill=tk.BOTH, expand=True)
 
-        # ── 1. Блок текущих доменов ──
-        ttk.Label(frame, text="Текущие домены в списке:").pack(anchor="w")
-        
+        ttk.Label(
+            frame,
+            text="Выберите домены, к которым применять обход:"
+        ).pack(anchor="w")
+
         list_frame = ttk.Frame(frame)
-        list_frame.pack(fill=tk.BOTH, expand=True, pady=(2, 10))
-        
-        scrollbar = ttk.Scrollbar(list_frame)
+        list_frame.pack(fill=tk.BOTH, expand=True, pady=(4, 8))
+
+        columns = ("state", "domain")
+        domain_tree = ttk.Treeview(
+            list_frame,
+            columns=columns,
+            show="headings",
+            selectmode="extended",
+        )
+        domain_tree.heading("state", text="Обход")
+        domain_tree.heading("domain", text="Домен")
+        domain_tree.column("state", width=90, minwidth=90, stretch=False)
+        domain_tree.column("domain", width=360, minwidth=220, stretch=True)
+
+        scrollbar = ttk.Scrollbar(
+            list_frame,
+            orient=tk.VERTICAL,
+            command=domain_tree.yview,
+        )
+        domain_tree.configure(yscrollcommand=scrollbar.set)
+        domain_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-        
-        listbox = tk.Listbox(list_frame, yscrollcommand=scrollbar.set, selectmode=tk.EXTENDED, font=("Consolas", 9))
-        listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scrollbar.config(command=listbox.yview)
 
-        for d in sorted(self.current_domains):
-            listbox.insert(tk.END, d)
+        # Локальная копия: изменения применяются только после сохранения.
+        enabled_domains = set(self.enabled_domains)
 
-        # ── 2. Блок массового ввода ──
-        ttk.Label(frame, text="Вставьте новые домены (каждый с новой строки):").pack(anchor="w")
-        
-        text_frame = ttk.Frame(frame)
-        text_frame.pack(fill=tk.BOTH, expand=True, pady=(2, 5))
-        
-        text_scroll = ttk.Scrollbar(text_frame)
-        text_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-        
-        # Поле ввода: убеждаемся, что state=tk.NORMAL (по умолчанию)
-        input_text = tk.Text(text_frame, height=6, font=("Consolas", 9), 
-                            yscrollcommand=text_scroll.set, wrap="none")
-        input_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        text_scroll.config(command=input_text.yview)
+        def refresh_domain(domain):
+            """Обновляет отображение состояния одного домена."""
+            state = "Включён" if domain in enabled_domains else "Отключён"
+            domain_tree.item(domain, values=(state, domain))
 
-        # --- (ПКМ и горячие клавиши) ---
+        for domain in sorted(self.current_domains):
+            domain_tree.insert(
+                "",
+                tk.END,
+                iid=domain,
+                values=(
+                    "Включён" if domain in enabled_domains else "Отключён",
+                    domain,
+                ),
+            )
+
+        def set_selected_state(enabled):
+            """Включает или отключает обход для выбранных доменов."""
+            selected = domain_tree.selection()
+            if not selected:
+                return
+
+            for domain in selected:
+                if enabled:
+                    enabled_domains.add(domain)
+                else:
+                    enabled_domains.discard(domain)
+                refresh_domain(domain)
+
         def paste_text(event=None):
+            """Вставляет текст из системного буфера обмена."""
             try:
-                # Получаем текст из буфера обмена Windows
-                clipboard_text = win.clipboard_get()
-                input_text.insert(tk.INSERT, clipboard_text)
+                input_text.insert(tk.INSERT, win.clipboard_get())
             except tk.TclError:
-                pass # Буфер обмена пуст
-            
+                pass
+            return "break"
+
         def select_all(event=None):
+            """Выделяет весь текст в поле массового ввода."""
             input_text.tag_add(tk.SEL, "1.0", tk.END)
             input_text.mark_set(tk.INSERT, "1.0")
             input_text.see(tk.INSERT)
             return "break"
-            
-        # Создаем контекстное меню (ПКМ)
+
+        ttk.Label(
+            frame,
+            text="Добавить домены (каждый с новой строки):"
+        ).pack(anchor="w")
+
+        text_frame = ttk.Frame(frame)
+        text_frame.pack(fill=tk.BOTH, expand=True, pady=(2, 5))
+
+        text_scroll = ttk.Scrollbar(text_frame)
+        text_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+
+        input_text = tk.Text(
+            text_frame,
+            height=5,
+            font=("Consolas", 9),
+            yscrollcommand=text_scroll.set,
+            wrap="none",
+        )
+        input_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        text_scroll.config(command=input_text.yview)
+
         context_menu = tk.Menu(input_text, tearoff=0)
-        context_menu.add_command(label="Вставить", command=paste_text)
-        context_menu.add_command(label="Выделить всё", command=select_all)
+        context_menu.add_command(
+            label="Вставить",
+            command=paste_text,
+        )
+        context_menu.add_command(
+            label="Выделить всё",
+            command=select_all,
+        )
 
         def show_context_menu(event):
             context_menu.post(event.x_root, event.y_root)
 
-        # Привязываем события
-        input_text.bind("<Button-3>", show_context_menu) # ПКМ
-        input_text.bind("<Control-v>", paste_text)       # Ctrl+V
-        input_text.bind("<Control-V>", paste_text)       # Ctrl+Shift+V 
-        input_text.bind("<Control-a>", select_all)       # Ctrl+A
+        input_text.bind("<Button-3>", show_context_menu)
+        input_text.bind("<Control-v>", paste_text)
+        input_text.bind("<Control-V>", paste_text)
+        input_text.bind("<Control-a>", select_all)
         input_text.bind("<Control-A>", select_all)
-        # --------------------------------------------------
 
-        # ── 3. Логика добавления ──
         def add_domains():
-            raw_text = input_text.get("1.0", tk.END)
-            raw_lines = raw_text.splitlines()
-            
+            """Добавляет корректные домены; новые домены включены по умолчанию."""
             added_count = 0
             skipped_count = 0
-            existing = set(listbox.get(0, tk.END))
-            
-            for line in raw_lines:
+
+            for line in input_text.get("1.0", tk.END).splitlines():
                 if not line.strip():
-                    continue 
-                    
-                clean = self._clean_domain(line)
-                
-                if clean:
-                    if clean not in existing:
-                        listbox.insert(tk.END, clean)
-                        existing.add(clean)
-                        added_count += 1
-                else:
+                    continue
+
+                domain = self._clean_domain(line)
+                if domain is None:
                     skipped_count += 1
-            
+                    continue
+
+                if domain in domain_tree.get_children():
+                    continue
+
+                enabled_domains.add(domain)
+                domain_tree.insert(
+                    "",
+                    tk.END,
+                    iid=domain,
+                    values=("Включён", domain),
+                )
+                added_count += 1
+
             input_text.delete("1.0", tk.END)
-            
-            if added_count > 0 and skipped_count > 0:
-                self.log(f"✅ Добавлено: {added_count} | ⚠ Пропущено: {skipped_count}")
-            elif added_count > 0:
-                self.log(f"✅ Успешно добавлено новых доменов: {added_count}")
-            elif skipped_count > 0:
-                self.log(f"⚠ Все введенные строки некорректны ({skipped_count} шт.)")
+
+            if added_count or skipped_count:
+                self.log(
+                    f"Добавлено: {added_count} | "
+                    f"Некорректных строк: {skipped_count}"
+                )
             else:
-                self.log("Нет новых доменов для добавления (список пуст).")
+                self.log("Нет новых доменов для добавления.")
 
         def remove_selected():
-            selected = listbox.curselection()
-            if not selected:
-                return
-            for index in reversed(selected):
-                listbox.delete(index)
+            """Удаляет выбранные домены из списка."""
+            for domain in domain_tree.selection():
+                domain_tree.delete(domain)
+                enabled_domains.discard(domain)
 
         def save_and_close():
-            self.current_domains = list(listbox.get(0, tk.END))
+            """Сохраняет список доменов и выбранные для обхода домены."""
+            self.current_domains = list(domain_tree.get_children())
+            self.enabled_domains = enabled_domains.intersection(
+                self.current_domains
+            )
             self._save_domains_to_file()
+            self._save_settings()
             win.destroy()
-            self.log(f"💾 Список доменов сохранен (всего: {len(self.current_domains)})")
 
-        # ── 4. Кнопки управления ──
-        btn_add_frame = ttk.Frame(frame)
-        btn_add_frame.pack(fill=tk.X, pady=(0, 10))
+            self.log(
+                "Список доменов сохранён: "
+                f"{len(self.current_domains)} всего, "
+                f"{len(self.enabled_domains)} включено для обхода."
+            )
 
-        # Переименовали кнопку
-        add_btn = ttk.Button(btn_add_frame, text="➕ Добавить в список", command=add_domains)
-        add_btn.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 5))
+        state_buttons = ttk.Frame(frame)
+        state_buttons.pack(fill=tk.X, pady=(0, 5))
 
-        del_btn = ttk.Button(btn_add_frame, text="❌ Удалить выбранные", command=remove_selected)
-        del_btn.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(5, 0))
-        
-        ttk.Separator(frame, orient="horizontal").pack(fill=tk.X, pady=5)
+        ttk.Button(
+            state_buttons,
+            text="Включить выбранные",
+            command=lambda: set_selected_state(True),
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 3))
 
-        save_btn = ttk.Button(frame, text="💾 Сохранить и закрыть", command=save_and_close)
-        save_btn.pack(fill=tk.X, ipady=5)
+        ttk.Button(
+            state_buttons,
+            text="Отключить выбранные",
+            command=lambda: set_selected_state(False),
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(3, 0))
+
+        edit_buttons = ttk.Frame(frame)
+        edit_buttons.pack(fill=tk.X, pady=(0, 8))
+
+        ttk.Button(
+            edit_buttons,
+            text="Добавить в список",
+            command=add_domains,
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 3))
+
+        ttk.Button(
+            edit_buttons,
+            text="Удалить выбранные",
+            command=remove_selected,
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(3, 0))
+
+        ttk.Button(
+            frame,
+            text="Сохранить и закрыть",
+            command=save_and_close,
+        ).pack(fill=tk.X, ipady=5)
+
+        domain_tree.bind(
+            "<Double-1>",
+            lambda _event: set_selected_state(
+                domain_tree.item(
+                    domain_tree.selection()[0],
+                    "values",
+                )[0] == "Отключён"
+            ) if domain_tree.selection() else None,
+        )
 
     def _apply_theme(self, event=None):
         """Применяет выбранную тему (Светлая/Темная) ко всем виджетам."""
@@ -1051,7 +1162,10 @@ class App:
         bypass_all = self.bypass_all_var.get()
 
         # БЕРЕМ ДОМЕНЫ ИЗ НАШЕГО НОВОГО СПИСКА 
-        domains = self.current_domains
+        domains = [
+            domain for domain in self.current_domains
+            if domain in self.enabled_domains
+        ]
         
         if not domains and not bypass_all:
             messagebox.showerror("Ошибка", "Список доменов пуст. Добавь домены или включи 'обход всего'.")
