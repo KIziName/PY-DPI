@@ -30,6 +30,7 @@ from config import (
     DEFAULT_DOMAINS,
     DNS_CHECK_DOMAINS,
     DOCS_SECTIONS,
+    DOMAIN_GROUPS,
     DOMAIN_MAX_LEN,
     DOMAIN_MIN_LEN,
     DOMAIN_REGEX,
@@ -183,6 +184,7 @@ class App:
         # Переменная, где будет храниться актуальный список доменов
         self.current_domains = []
         self.enabled_domains = set()
+        self.expanded_domain_groups = set()
 
         # ── Лог ────────────────────────────────────────────────────────
         bot = ttk.LabelFrame(root, padding=5)
@@ -437,6 +439,17 @@ class App:
                     if isinstance(domain, str)
                     and domain in self.current_domains
                 }
+                # Домены, добавленные в config.py после предыдущего запуска,
+                # включаются по умолчанию, не меняя сохранённые настройки.
+                self.enabled_domains.update(self._new_default_domains)
+
+            expanded_groups = data.get("expanded_domain_groups")
+            if isinstance(expanded_groups, list):
+                self.expanded_domain_groups = {
+                    name
+                    for name in expanded_groups
+                    if isinstance(name, str) and name in DOMAIN_GROUPS
+                }
 
         except (OSError, json.JSONDecodeError, ValueError, TypeError) as e:
             self.log(f"⚠ Ошибка загрузки настроек: {e}")
@@ -484,7 +497,10 @@ class App:
             "repeats": repeats,
             "badsum": self.badsum_var.get(),
             "bypass_all": self.bypass_all_var.get(),
-            "enabled_domains": sorted(self.enabled_domains)
+            "enabled_domains": sorted(self.enabled_domains),
+            "expanded_domain_groups": sorted(
+                self.expanded_domain_groups
+            ),
         }
 
         try:
@@ -518,8 +534,9 @@ class App:
 
     
     def _load_domains(self):
-        """Загружает домены из AppData или восстанавливает стандартные."""
+        """Загружает пользовательские домены и добавляет новые из config.py."""
         path = self._get_domains_path()
+        self._new_default_domains = set()
 
         if not os.path.exists(path):
             self.current_domains = list(DEFAULT_DOMAINS)
@@ -534,14 +551,32 @@ class App:
             # Удаляем дубликаты, сохраняя исходный порядок.
             self.current_domains = list(dict.fromkeys(lines))
 
-            # Восстанавливаем стандартный список, если файл пустой.
+            # Подхватываем домены, добавленные в DOMAIN_GROUPS после
+            # предыдущего запуска. Пользовательские домены сохраняются.
+            existing_domains = set(self.current_domains)
+            self._new_default_domains = {
+                domain for domain in DEFAULT_DOMAINS
+                if domain not in existing_domains
+            }
+            if self._new_default_domains:
+                self.current_domains.extend(
+                    domain for domain in DEFAULT_DOMAINS
+                    if domain in self._new_default_domains
+                )
+                self._save_domains_to_file()
+
+            # Восстанавливаем стандартный список, если файл был пустым.
             if not self.current_domains:
                 self.current_domains = list(DEFAULT_DOMAINS)
+                self.enabled_domains = set(self.current_domains)
                 self._save_domains_to_file()
+                return
 
         except (OSError, UnicodeError) as e:
             self.log(f"⚠ Ошибка чтения доменов: {e}")
             self.current_domains = list(DEFAULT_DOMAINS)
+            self.enabled_domains = set(self.current_domains)
+            return
 
         # При первом запуске все домены включены.
         self.enabled_domains = set(self.current_domains)
@@ -596,7 +631,7 @@ class App:
         return None
 
     def _open_domains_window(self):
-        """Открывает окно управления списком и активностью доменов."""
+        """Открывает окно управления группами и отдельными доменами."""
         win = tk.Toplevel(self.root)
         win.title("Управление доменами")
         win.geometry(UI.dom_window_size)
@@ -609,7 +644,10 @@ class App:
 
         ttk.Label(
             frame,
-            text="Выберите домены, к которым применять обход:"
+            text=(
+                "Включайте обход для целых групп или отдельных доменов. "
+                "Группы можно раскрывать."
+            ),
         ).pack(anchor="w")
 
         list_frame = ttk.Frame(frame)
@@ -619,13 +657,15 @@ class App:
         domain_tree = ttk.Treeview(
             list_frame,
             columns=columns,
-            show="headings",
+            show="tree headings",
             selectmode="extended",
         )
+        domain_tree.heading("#0", text="Сервис")
         domain_tree.heading("state", text="Обход")
         domain_tree.heading("domain", text="Домен")
+        domain_tree.column("#0", width=180, minwidth=130, stretch=False)
         domain_tree.column("state", width=90, minwidth=90, stretch=False)
-        domain_tree.column("domain", width=360, minwidth=220, stretch=True)
+        domain_tree.column("domain", width=260, minwidth=160, stretch=True)
 
         scrollbar = ttk.Scrollbar(
             list_frame,
@@ -639,34 +679,144 @@ class App:
         # Локальная копия: изменения применяются только после сохранения.
         enabled_domains = set(self.enabled_domains)
 
-        def refresh_domain(domain):
-            """Обновляет отображение состояния одного домена."""
-            state = "Включён" if domain in enabled_domains else "Отключён"
-            domain_tree.item(domain, values=(state, domain))
+        group_roots = DOMAIN_GROUPS
 
-        for domain in sorted(self.current_domains):
-            domain_tree.insert(
-                "",
-                tk.END,
-                iid=domain,
-                values=(
-                    "Включён" if domain in enabled_domains else "Отключён",
-                    domain,
-                ),
-            )
+        def get_group(domain):
+            """Возвращает точную группу домена из config.py."""
+            for group_name, domains in group_roots.items():
+                if domain in domains:
+                    return group_name
+            return "Остальные"
+
+        def domains_by_group():
+            """Группирует текущие домены по конфигурации."""
+            grouped = {name: [] for name in group_roots}
+            grouped["Остальные"] = []
+
+            for domain in sorted(current_domains):
+                grouped[get_group(domain)].append(domain)
+
+            return {
+                name: domains
+                for name, domains in grouped.items()
+                if domains
+            }
+
+        current_domains = list(self.current_domains)
+        group_iids = {}
+
+        def refresh_tree():
+            """Перестраивает дерево, сохраняя раскрытие и выделение."""
+            selected_items = set(domain_tree.selection())
+            focused_item = domain_tree.focus()
+
+            for group_iid in group_iids:
+                group_name = group_iid[len("group:"):]
+                if domain_tree.item(group_iid, "open"):
+                    self.expanded_domain_groups.add(group_name)
+                else:
+                    self.expanded_domain_groups.discard(group_name)
+
+            existing_items = domain_tree.get_children()
+            if existing_items:
+                domain_tree.delete(*existing_items)
+            group_iids.clear()
+
+            for group_name, domains in domains_by_group().items():
+                group_iid = "group:" + group_name
+                group_iids[group_iid] = domains
+                enabled_count = sum(
+                    domain in enabled_domains for domain in domains
+                )
+                if enabled_count == len(domains):
+                    state = "Включён"
+                elif enabled_count == 0:
+                    state = "Отключён"
+                else:
+                    state = "Частично"
+
+                domain_tree.insert(
+                    "",
+                    tk.END,
+                    iid=group_iid,
+                    text=f"{group_name} ({len(domains)})",
+                    values=(state, ""),
+                    open=group_name in self.expanded_domain_groups,
+                )
+
+                for domain in domains:
+                    domain_tree.insert(
+                        group_iid,
+                        tk.END,
+                        iid="domain:" + domain,
+                        text="",
+                        values=(
+                            "Включён" if domain in enabled_domains
+                            else "Отключён",
+                            domain,
+                        ),
+                    )
+
+            valid_items = [
+                item_id
+                for item_id in selected_items
+                if domain_tree.exists(item_id)
+            ]
+            if valid_items:
+                domain_tree.selection_set(valid_items)
+
+            if focused_item and domain_tree.exists(focused_item):
+                domain_tree.focus(focused_item)
+                domain_tree.see(focused_item)
+
+        def selected_domains():
+            """Возвращает домены, соответствующие выделенным строкам."""
+            result = set()
+            for item_id in domain_tree.selection():
+                if item_id in group_iids:
+                    result.update(group_iids[item_id])
+                elif item_id.startswith("domain:"):
+                    result.add(item_id[len("domain:"):])
+            return result
 
         def set_selected_state(enabled):
-            """Включает или отключает обход для выбранных доменов."""
-            selected = domain_tree.selection()
+            """Включает или отключает выбранные группы и домены."""
+            selected = selected_domains()
             if not selected:
                 return
 
-            for domain in selected:
-                if enabled:
-                    enabled_domains.add(domain)
+            if enabled:
+                enabled_domains.update(selected)
+            else:
+                enabled_domains.difference_update(selected)
+
+            refresh_tree()
+
+        def remember_group_state(event=None):
+            """Запоминает раскрытие после обработки события Treeview."""
+            def sync_state():
+                for group_iid in group_iids:
+                    group_name = group_iid[len("group:"):]
+                    if domain_tree.item(group_iid, "open"):
+                        self.expanded_domain_groups.add(group_name)
+                    else:
+                        self.expanded_domain_groups.discard(group_name)
+
+            win.after_idle(sync_state)
+
+        def remember_all_group_states(event=None):
+            """Синхронизирует состояние всех групп перед закрытием окна."""
+            for group_iid in group_iids:
+                group_name = group_iid[len("group:"):]
+                if domain_tree.item(group_iid, "open"):
+                    self.expanded_domain_groups.add(group_name)
                 else:
-                    enabled_domains.discard(domain)
-                refresh_domain(domain)
+                    self.expanded_domain_groups.discard(group_name)
+
+        domain_tree.bind("<<TreeviewOpen>>", remember_group_state)
+        domain_tree.bind("<<TreeviewClose>>", remember_group_state)
+
+        refresh_tree()
 
         def paste_text(event=None):
             """Вставляет текст из системного буфера обмена."""
@@ -685,7 +835,7 @@ class App:
 
         ttk.Label(
             frame,
-            text="Добавить домены (каждый с новой строки):"
+            text="Добавить домены (каждый с новой строки):",
         ).pack(anchor="w")
 
         text_frame = ttk.Frame(frame)
@@ -705,14 +855,8 @@ class App:
         text_scroll.config(command=input_text.yview)
 
         context_menu = tk.Menu(input_text, tearoff=0)
-        context_menu.add_command(
-            label="Вставить",
-            command=paste_text,
-        )
-        context_menu.add_command(
-            label="Выделить всё",
-            command=select_all,
-        )
+        context_menu.add_command(label="Вставить", command=paste_text)
+        context_menu.add_command(label="Выделить всё", command=select_all)
 
         def show_context_menu(event):
             context_menu.post(event.x_root, event.y_root)
@@ -724,7 +868,7 @@ class App:
         input_text.bind("<Control-A>", select_all)
 
         def add_domains():
-            """Добавляет корректные домены; новые домены включены по умолчанию."""
+            """Добавляет корректные домены и включает их по умолчанию."""
             added_count = 0
             skipped_count = 0
 
@@ -737,19 +881,15 @@ class App:
                     skipped_count += 1
                     continue
 
-                if domain in domain_tree.get_children():
+                if domain in current_domains:
                     continue
 
+                current_domains.append(domain)
                 enabled_domains.add(domain)
-                domain_tree.insert(
-                    "",
-                    tk.END,
-                    iid=domain,
-                    values=("Включён", domain),
-                )
                 added_count += 1
 
             input_text.delete("1.0", tk.END)
+            refresh_tree()
 
             if added_count or skipped_count:
                 self.log(
@@ -760,17 +900,25 @@ class App:
                 self.log("Нет новых доменов для добавления.")
 
         def remove_selected():
-            """Удаляет выбранные домены из списка."""
-            for domain in domain_tree.selection():
-                domain_tree.delete(domain)
-                enabled_domains.discard(domain)
+            """Удаляет выбранные группы или отдельные домены."""
+            selected = selected_domains()
+            if not selected:
+                return
+
+            current_domains[:] = [
+                domain for domain in current_domains
+                if domain not in selected
+            ]
+            enabled_domains.difference_update(selected)
+            refresh_tree()
 
         def save_and_close():
             """Сохраняет список доменов и выбранные для обхода домены."""
-            self.current_domains = list(domain_tree.get_children())
+            self.current_domains = list(current_domains)
             self.enabled_domains = enabled_domains.intersection(
                 self.current_domains
             )
+            remember_all_group_states()
             self._save_domains_to_file()
             self._save_settings()
             win.destroy()
@@ -817,15 +965,6 @@ class App:
             command=save_and_close,
         ).pack(fill=tk.X, ipady=5)
 
-        domain_tree.bind(
-            "<Double-1>",
-            lambda _event: set_selected_state(
-                domain_tree.item(
-                    domain_tree.selection()[0],
-                    "values",
-                )[0] == "Отключён"
-            ) if domain_tree.selection() else None,
-        )
 
     def _apply_theme(self, event=None):
         """Применяет выбранную тему (Светлая/Темная) ко всем виджетам."""
