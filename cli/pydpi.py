@@ -180,6 +180,8 @@ DEFAULT_DOMAINS = (
     "twittercommunity.com", "twitteroauth.com", "twtrdns.net",
     "ads-twitter.com", "cms-twdigitalassets.com",
     "twitter.biz", "twitter.jp", "twitterinc.com", "twitterstat.us",
+    "reddit.com","redd.it","redditmedia.com","redditstatic.com","twitch.tv",
+    "ttvnw.net","jtvnw.net","twitchcdn.net","live-video.net",
     "periscope.tv", "pscp.tv", "vine.co", "twitpic.com",
     "tellapart.com", "twitterflightschool.com",
     "discord.com", "discordapp.com", "discordapp.net", "discord.gg",

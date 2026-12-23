@@ -345,10 +345,11 @@ DOCS_SECTIONS = (
 
 DOMAIN_GROUPS = {
     "Meta": (
-        "facebook.com", "fbcdn.net", "fb.com", "fbsbx.com", "fb.watch",
-        "messenger.com", "m.me", "facebook.net",
-        "instagram.com", "cdninstagram.com", "threads.net",
-        "whatsapp.com", "whatsapp.net", "wa.me",
+        "instagram.com", "ig.me", "facebook.com", "facebook.net",
+        "cdninstagram.com", "fbcdn.net", "fbsbx.com", "internalfb.com",
+        "oculus.com", "meta.com", "threads.net", "threads.com",
+        "fb.com", "whatsapp.com", "whatsapp.net", "whatsapp.biz",
+        "wa.me", "fb.watch" , "messenger.com", "m.me",
     ),
     "X / Twitter": (
         "twitter.com", "x.com", "twimg.com", "t.co",
@@ -371,8 +372,13 @@ DOMAIN_GROUPS = {
         "discord.media", "discordactivities.com", "discord.new",
         "discord.gift", "dis.gd", "discord.co", "discord.design",
         "discord.dev", "discord.gifts", "discord.store", "discord.tools",
-        "discordmerch.com", "discordpartygames.com",
-        "discord-activities.com", "discordsays.com",
+        "discordmerch.com", "discordpartygames.com","discord-activities.com", "discordsays.com",
+        "discord-attachments-uploads-prd.storage.googleapis.com",
+    ),
+    "Roblox": (
+        "roblox.com", "rbxcdn.com",
+        "rbx.com", "rbxtrk.com", "robloxlabs.com",
+        "robloxdev.com",
     ),
     "Telegram": (
         "telegram.org", "t.me", "telegram.me", "telegra.ph", "telesco.pe",
@@ -403,6 +409,8 @@ DOMAIN_GROUPS = {
         "sovetromantica.com", "adultmult.tv", "anilibria.tv", "anilibria.uno",
         "anilibria.org", "anilibria.wtf", "anilib.me", "anistars.ru",
         "anistar.org", "animaunt.org", "anime-portal.su", "shiza-project.com",
+        "mangadex.org", "mangapark.net","mangahub.ru", "bato.to",
+        "manga-chan.me",
     ),
     "Snapchat": (
         "snapchat.com", "snap.com", "sc-cdn.net", "sc-gw.com",
