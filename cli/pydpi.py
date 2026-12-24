@@ -218,11 +218,16 @@ DEFAULT_DOMAINS = (
     "github.io", "githubapp.com", "githubstatus.com", "ghcr.io",
     "torproject.org", "torproject.net", "tor.eff.org",
     "gettor.me", "onion.link", "onion.ws", "onion.pet",
-    "meek.azureedge.net",
-    "signal.org", "whispersystems.org", "signal.art",
+    "meek.azureedge.net", "signal.org", "whispersystems.org", "signal.art",
     "signal.group", "signal.me", "signal.tube", "signalcdn.org",
     "rutracker.org", "rutracker.net", "rutracker.ru", "rutracker.cc",
     "rutrk.org", "static.rutracker.org", "api.rutracker.org",
+    "roblox.com", "rbxcdn.com", "rbx.com", "rbxtrk.com",
+    "robloxlabs.com", "robloxdev.com",
+    "ig.me", "meta.com", "oculus.com", "internalfb.com",
+    "whatsapp.biz", "threads.com",
+    "discord-attachments-uploads-prd.storage.googleapis.com",
+    "mangadex.org", "mangapark.net", "mangahub.ru", "bato.to", "manga-chan.me",
 )
 
 # Домены для проверки подмены DNS
