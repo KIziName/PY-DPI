@@ -4,7 +4,7 @@ from dataclasses import dataclass
 # --- Информация о приложении ---
 APP_TITLE = "PY-DPI"
 APP_AUTHOR = "KiziName"
-APP_VERSION = "V1.5.4"
+APP_VERSION = "V1.5.5"
 APP_GITHUB = "https://github.com/KIziName/PY-DPI"
 
 # --- Тексты для окна с ошибкой прав администратора ---
@@ -64,7 +64,7 @@ SEQ_HALF = 0x7FFFFFFF
 
 # --- Ограничения TTL для фейков ---
 TTL_MIN = 1
-TTL_MAX = 6
+TTL_MAX = 16
 
 # --- Разделители и спецсимволы ---
 CRLF = b"\r\n"
@@ -205,7 +205,8 @@ AUTO_TEST_MODES = [
 ]
 
 AUTO_TEST_HOST = "youtube.com"   # Сайт, на котором тестируем соединение
-AUTO_TEST_CDN_DOMAINS = ["googlevideo.com", "ytimg.com", "ggpht.com"]
+AUTO_TEST_CDN_DOMAINS = ["googlevideo.com", "youtubei.googleapis.com", "ytimg.com", "ggpht.com"]
+AUTO_TEST_CRITICAL_HOSTS = ["youtube.com", "www.youtube.com"]
 AUTO_TEST_INIT_DELAY = 2.0        # Секунд на инициализацию WinDivert
 AUTO_TEST_SWITCH_DELAY = 0.5      # Секунд на переключение режима
 AUTO_TEST_TIMEOUT = 5             # Таймаут подключения 
@@ -236,17 +237,33 @@ THEMES = {
 
 # --- Домены для авто-проверки подмены DNS при запуске ---
 DNS_CHECK_DOMAINS = (
-    "youtube.com",
-    "googlevideo.com",
+    "youtube.com",       
+    "googlevideo.com",   
     "instagram.com",
-    "facebook.com",
-    "x.com",
-    "discord.com",
-    "telegram.org",
-    "tiktok.com",
-    "openai.com",
+    "facebook.com",          
+    "x.com",            
+    "discord.com",     
+    "telegram.org",      
+    "tiktok.com",      
+    "rutracker.org",     
+    "torproject.org",   
+    "openai.com",      
     "github.com",
 )
+
+# --- Валидация доменов (GUI) ---
+DOMAIN_MAX_LEN = 253
+DOMAIN_MIN_LEN = 4
+DOMAIN_REGEX = r'^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$'
+
+# --- Валидация fake-повторов (GUI) ---
+FAKE_REPEATS_MIN = 1
+FAKE_REPEATS_MAX = 5
+
+# --- Пути AppData (GUI) ---
+APPDATA_DIR_NAME = "PY-DPI"
+SETTINGS_FILENAME = "settings.json"
+DOMAINS_FILENAME = "domains.txt"
 
 # --- Тексты для окна "Документация" в GUI ---
 DOCS_SECTIONS = (
@@ -283,9 +300,14 @@ DOCS_SECTIONS = (
         "• midsld — разрыв ровно в середине домена второго уровня.\n"
         "• midsld_rand — как midsld, но со случайным смещением ±1–2 байта ")),
     ("h2", "TTL фейка"),
-    ("p", ("Время жизни фейкового пакета (1–6). Значение должно быть "
+    ("p", ("Время жизни фейкового пакета (1–16). Значение должно быть "
         "достаточным, чтобы DPI увидел пакет, но недостаточным, "
-        "чтобы он дошёл до сервера.")),
+        "чтобы он дошёл до сервера.\n"
+        "• 1–3 — DPI близко, сервер далеко (обычно хватает).\n"
+        "• 4–6 — универсальный дефолт (DPI на 1–5 хопах, сервер дальше).\n"
+        "• 7–16 — только если и DPI, и сервер далеко. "
+        "Риск: при близком сервере фейк долетит и может сломать "
+        "соединение — спасает включение битой суммы фейка.")),
     ("h2", "Fake-повторы"),
     ("p", ("Сколько раз отправлять фейковый пакет (1–5). Больше — "
         "надёжнее, но заметнее для DPI.")),
@@ -321,77 +343,101 @@ DOCS_SECTIONS = (
         "главном окне программы.")),
 )
 
+DOMAIN_GROUPS = {
+    "Meta": (
+        "instagram.com", "ig.me", "facebook.com", "facebook.net",
+        "cdninstagram.com", "fbcdn.net", "fbsbx.com", "internalfb.com",
+        "oculus.com", "meta.com", "threads.net", "threads.com",
+        "fb.com", "whatsapp.com", "whatsapp.net", "whatsapp.biz",
+        "wa.me", "fb.watch" , "messenger.com", "m.me",
+    ),
+    "X / Twitter": (
+        "twitter.com", "x.com", "twimg.com", "t.co",
+        "twttr.com", "twttr.net", "twvid.com", "tweetdeck.com",
+        "twittercommunity.com", "twitteroauth.com", "twtrdns.net",
+        "ads-twitter.com", "cms-twdigitalassets.com",
+        "twitter.biz", "twitter.jp", "twitterinc.com", "twitterstat.us",
+        "periscope.tv", "pscp.tv", "vine.co", "twitpic.com",
+        "tellapart.com", "twitterflightschool.com",
+    ),
+    "Reddit": (
+        "reddit.com", "redd.it", "redditmedia.com", "redditstatic.com",
+    ),
+    "Twitch": (
+        "twitch.tv", "ttvnw.net", "jtvnw.net", "twitchcdn.net",
+        "live-video.net",
+    ),
+    "Discord": (
+        "discord.com", "discordapp.com", "discordapp.net", "discord.gg",
+        "discord.media", "discordactivities.com", "discord.new",
+        "discord.gift", "dis.gd", "discord.co", "discord.design",
+        "discord.dev", "discord.gifts", "discord.store", "discord.tools",
+        "discordmerch.com", "discordpartygames.com","discord-activities.com", "discordsays.com",
+        "discord-attachments-uploads-prd.storage.googleapis.com",
+    ),
+    "Roblox": (
+        "roblox.com", "rbxcdn.com",
+        "rbx.com", "rbxtrk.com", "robloxlabs.com",
+        "robloxdev.com",
+    ),
+    "Telegram": (
+        "telegram.org", "t.me", "telegram.me", "telegra.ph", "telesco.pe",
+        "cdn-telegram.org", "telegram-cdn.org", "tdesktop.com",
+        "telega.one", "telegram.dog", "telegram.space", "tx.me",
+        "fragment.com", "comments.app", "contest.com", "graph.org",
+        "quiz.directory", "tg.dev", "usercontent.dev", "ton.org",
+    ),
+    "YouTube / Google": (
+        "youtube.com", "youtu.be", "googlevideo.com", "ytimg.com",
+        "youtubemusic.com", "yt.be", "ggpht.com",
+        "youtubei.googleapis.com", "youtube.googleapis.com",
+        "youtube-nocookie.com", "youtubekids.com", "googleusercontent.com",
+        "gstatic.com", "wide-youtube.l.google.com", "ytimg.l.google.com",
+        "youtubeembeddedplayer.googleapis.com", "youtube-ui.l.google.com",
+        "yt-video-upload.l.google.com", "jnn-pa.googleapis.com",
+        "returnyoutubedislikeapi.com",
+    ),
+    "TikTok": (
+        "tiktok.com", "tiktokcdn.com", "tiktokv.com", "byteoversea.com",
+        "ibytedtos.com", "muscdn.com", "musical.ly", "tik-tokapi.com",
+        "tiktokcdn-us.com", "tiktokcdn-eu.com", "tiktokd.net", "tiktokd.org",
+        "tiktokv.us", "tiktokv.eu", "tiktokw.us", "ttwstatic.com",
+    ),
+    "Anime Online (RU)": (
+        "jut.su", "jut-su.net", "animego.org", "amedia.site", "yummyani.me",
+        "kara.su", "animebest.org", "animedia.tv", "animespirit.ru",
+        "sovetromantica.com", "adultmult.tv", "anilibria.tv", "anilibria.uno",
+        "anilibria.org", "anilibria.wtf", "anilib.me", "anistars.ru",
+        "anistar.org", "animaunt.org", "anime-portal.su", "shiza-project.com",
+        "mangadex.org", "mangapark.net","mangahub.ru", "bato.to",
+        "manga-chan.me",
+    ),
+    "Snapchat": (
+        "snapchat.com", "snap.com", "sc-cdn.net", "sc-gw.com",
+        "bitmoji.com", "bitstrips.com", "snapkit.com", "snap-dev.net",
+    ),
+    "Dev / GitHub": (
+        "github.com", "githubusercontent.com", "githubassets.com",
+        "github.io", "githubapp.com", "githubstatus.com", "ghcr.io",
+    ),
+    "Tor": (
+        "torproject.org", "torproject.net", "tor.eff.org", "gettor.me",
+        "onion.link", "onion.ws", "onion.pet", "meek.azureedge.net",
+    ),
+    "Signal": (
+        "signal.org", "whispersystems.org", "signal.art", "signal.group",
+        "signal.me", "signal.tube", "signalcdn.org",
+    ),
+    "Торренты": (
+        "rutracker.org", "rutracker.net", "rutracker.ru", "rutracker.cc",
+        "rutrk.org", "static.rutracker.org", "api.rutracker.org",
+    ),
+}
+
 # --- Список доменов, которые обходятся по умолчанию ---
-DEFAULT_DOMAINS = (
-    # ── Meta ──────────────────────────────────────
-    "facebook.com", "fbcdn.net", "fb.com", "fbsbx.com", "fb.watch",
-    "messenger.com", "m.me", "facebook.net",
-    "instagram.com", "cdninstagram.com", "threads.net",
-    "whatsapp.com", "whatsapp.net", "wa.me",
-
-    # ── X / Twitter ───────────────────────────────
-    "twitter.com", "x.com", "twimg.com", "t.co",
-    "twttr.com", "twttr.net", "twvid.com", "tweetdeck.com",
-    "twittercommunity.com", "twitteroauth.com", "twtrdns.net",
-    "ads-twitter.com", "cms-twdigitalassets.com",
-    "twitter.biz", "twitter.jp", "twitterinc.com", "twitterstat.us",
-    "periscope.tv", "pscp.tv", "vine.co", "twitpic.com",
-    "tellapart.com", "twitterflightschool.com",
-
-    # ── Discord ───────────────────────────────────
-    "discord.com", "discordapp.com", "discordapp.net", "discord.gg",
-    "discord.media", "discordactivities.com", "discord.new", "discord.gift",
-    "dis.gd", "discord.co", "discord.design", "discord.dev",
-    "discord.gifts", "discord.store", "discord.tools",
-    "discordmerch.com", "discordpartygames.com",
-    "discord-activities.com", "discordsays.com",
-
-    # ── Telegram ──────────────────────────────────
-    "telegram.org", "t.me", "telegram.me", "telegra.ph", "telesco.pe",
-    "cdn-telegram.org", "telegram-cdn.org", "tdesktop.com",
-    "telega.one", "telegram.dog", "telegram.space", "tx.me",
-    "fragment.com", "comments.app", "contest.com", "graph.org",
-    "quiz.directory", "tg.dev", "usercontent.dev", "ton.org",
-
-    # ── YouTube / Google ──────────────────────────
-    "youtube.com", "youtu.be", "googlevideo.com", "ytimg.com",
-    "youtubemusic.com", "yt.be", "ggpht.com",
-    "youtubei.googleapis.com", "youtube.googleapis.com",
-    "youtube-nocookie.com", "youtubekids.com", "googleusercontent.com",
-    "gstatic.com", "wide-youtube.l.google.com", "ytimg.l.google.com",
-    "youtubeembeddedplayer.googleapis.com", "youtube-ui.l.google.com",
-    "yt-video-upload.l.google.com", "jnn-pa.googleapis.com",
-    "returnyoutubedislikeapi.com",
-
-    # ── TikTok ────────────────────────────────────
-    "tiktok.com", "tiktokcdn.com", "tiktokv.com", "byteoversea.com",
-    "ibytedtos.com", "muscdn.com", "musical.ly", "tik-tokapi.com",
-    "tiktokcdn-us.com", "tiktokcdn-eu.com", "tiktokd.net", "tiktokd.org",
-    "tiktokv.us", "tiktokv.eu", "tiktokw.us", "ttwstatic.com",
-
-    # ── Anime Online (RU) ─────────────────────────
-    "jut.su", "jut-su.net", "animego.org", "amedia.site", "yummyani.me",
-    "kara.su", "animebest.org", "animedia.tv", "animespirit.ru",
-    "sovetromantica.com", "adultmult.tv", "anilibria.tv", "anilibria.uno",
-    "anilibria.org", "anilibria.wtf", "anilib.me", "anistars.ru",
-    "anistar.org", "animaunt.org", "anime-portal.su", "shiza-project.com",
-
-    # ── Snapchat ──────────────────────────────────
-    "snapchat.com", "snap.com", "sc-cdn.net", "sc-gw.com",
-    "bitmoji.com", "bitstrips.com", "snapkit.com", "snap-dev.net",
-    
-    # ── Dev / GitHub ──────────────────────────────
-    "github.com", "githubusercontent.com", "githubassets.com",
-    "github.io", "githubapp.com", "githubstatus.com", "ghcr.io",
-
-    # ── Tor / Signal ──────────────────────────────
-    "torproject.org", "torproject.net", "tor.eff.org",
-    "gettor.me", "onion.link", "onion.ws", "onion.pet",
-    "meek.azureedge.net",
-    "signal.org", "whispersystems.org", "signal.art",
-    "signal.group", "signal.me", "signal.tube", "signalcdn.org",
-    
-    # ── Торренты ──────────────────────────────────
-    "rutracker.org", "rutracker.net", "rutracker.ru", "rutracker.cc",
-    "rutrk.org", "static.rutracker.org", "api.rutracker.org",
+# Формируется из групп, чтобы не дублировать домены в конфигурации.
+DEFAULT_DOMAINS = tuple(
+    domain
+    for domains in DOMAIN_GROUPS.values()
+    for domain in domains
 )
