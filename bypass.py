@@ -11,6 +11,7 @@ from collections import deque
 from dataclasses import dataclass
 
 from config import (
+    _FAKE_POPULAR,
     _HTTP_METHOD_MAX_LEN,
     _PAYLOAD_FIRST_BYTES,
     _U16,
@@ -1222,26 +1223,60 @@ class DpiBypass:
                 self._send_with_checksum(fake)
             sent += 1
 
-            if sent > 1:
-                self.log(f"fakes: {sent} шт., уникальных SNI: {len(seen)}")
-
         return sent > 0
 
     @staticmethod
     def _fake_sni(n, tld, exclude=None):
-        """Генерирует случайный SNI, гарантируя отсутствие коллизий."""
+        """Генерирует фейковый SNI длины n (подмена реального hostname).
+
+        Порядок подбора:
+        1) точное совпадение длины с популярным доменом;
+        2) случайный поддомен популярного домена (метка >= 2 символов);
+        3) фолбэк: случайная метка + tld.
+        """
+        exclude_l = exclude.lower() if exclude else None
+
+        # 1. Точное совпадение длины
+        exact = [d for d in _FAKE_POPULAR if len(d) == n]
+        if exact:
+            for _ in range(4):
+                d = random.choice(exact)
+                if exclude_l is None or d.lower() != exclude_l:
+                    return d
+
+        # 2. Поддомен популярного домена (метка >= 2 символов)
+        bases = []
+        for d in _FAKE_POPULAR:
+            dl = d.lower()
+            if len(dl) + 3 > n:
+                continue
+            # не использовать реальный домен или его суффикс как базу
+            if exclude_l and (dl == exclude_l or exclude_l.endswith(b"." + dl)):
+                continue
+            bases.append(d)
+
+        if bases:
+            base = random.choice(bases)
+            label_len = n - len(base) - 1
+            first = bytes(random.choice(b"abcdefghijklmnopqrstuvwxyz") for _ in range(1))
+            rest = bytes(random.choices(
+                b"abcdefghijklmnopqrstuvwxyz0123456789",
+                k=label_len - 1,
+            ))
+            result = first + rest + b"." + base
+            if exclude_l is None or result.lower() != exclude_l:
+                return result
+
+        # 3. Фолбэк: случайная метка + tld (diefdvbf.com)
         suffix = b"." + tld
         label_len = n - len(suffix)
         if label_len < 1:
             return None
-        label = bytes(
-            random.choices(b"abcdefghijklmnopqrstuvwxyz", k=label_len)
-        )
+        label = bytes(random.choices(b"abcdefghijklmnopqrstuvwxyz", k=label_len))
         result = label + suffix
-        # Защита от совпадения с реальным доменом (x.com -> x.com)
-        if exclude is not None and result.lower() == exclude.lower():
-            first = label[0:1]
-            new_first = b"a" if first != b"a" else b"b"
+        if exclude_l is not None and result.lower() == exclude_l:
+            first_b = label[0:1]
+            new_first = b"a" if first_b != b"a" else b"b"
             result = new_first + label[1:] + suffix
 
         return result

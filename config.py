@@ -4,7 +4,7 @@ from dataclasses import dataclass
 # --- Информация о приложении ---
 APP_TITLE = "PY-DPI"
 APP_AUTHOR = "KiziName"
-APP_VERSION = "V1.5.5"
+APP_VERSION = "V1.5.6"
 APP_GITHUB = "https://github.com/KIziName/PY-DPI"
 
 # --- Тексты для окна с ошибкой прав администратора ---
@@ -251,6 +251,60 @@ DNS_CHECK_DOMAINS = (
     "github.com",
 )
 
+# Популярные домены для маскировки фейковых SNI.
+_FAKE_POPULAR = (
+    # 5–7 символов
+    b"ya.ru",
+    b"vk.com",
+    b"ok.ru",
+    b"ibm.com",
+    b"amd.com",
+    b"mail.ru",
+    # 8–9
+    b"pypi.org",
+    b"sony.com",
+    b"apple.com",
+    b"yandex.ru",
+    b"steam.com",
+    b"twitch.tv",
+    b"adobe.com",
+    b"intel.com",
+    b"opera.com",
+    # 10–11
+    b"google.com",
+    b"amazon.com",
+    b"github.com",
+    b"reddit.com",
+    b"oracle.com",
+    b"nvidia.com",
+    b"ubuntu.com",
+    b"python.org",
+    b"debian.org",
+    b"chrome.com",
+    b"huawei.com",
+    b"xiaomi.com",
+    b"discord.com",
+    b"youtube.com",
+    b"twitter.com",
+    b"netflix.com",
+    b"spotify.com",
+    b"dropbox.com",
+    b"mozilla.org",
+    b"gstatic.com",
+    # 12–14
+    b"facebook.com",
+    b"linkedin.com",
+    b"instagram.com",
+    b"microsoft.com",
+    b"cloudflare.com",
+    b"cloudfront.net",
+    b"amazonaws.com",
+    b"googleapis.com",
+    b"wikipedia.org",
+    b"wikimedia.org",
+    b"windowsupdate.com",
+)
+
 # --- Валидация доменов (GUI) ---
 DOMAIN_MAX_LEN = 253
 DOMAIN_MIN_LEN = 4
@@ -294,7 +348,6 @@ DOCS_SECTIONS = (
     ("p", ("Разрезает пакет на 3 части и отправляет в обратном порядке. "
         "Самый мощный метод против умных DPI.")),
 
-        
     ("h1", "Параметры"),
     ("h2", "Split"),
     ("p", ("• random — точка разрыва выбирается случайно внутри домена.\n"
