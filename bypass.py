@@ -1139,14 +1139,11 @@ class DpiBypass:
         try:
             # 1. Режимы с фейком (fake+split / fake+disorder)
             if use_fake:
-                fake_payload = self._make_fake(payload, host_off, hostname,
-                                            self.cfg.fake_sni_tld)
-                if fake_payload is None:
+                if not self._send_fakes(packet, payload, host_off, hostname):
                     # Не удалось собрать фейк (слишком короткий SNI)
                     self._send_pair(packet, first, second, seq, split_at, disorder)
                     return
 
-                self._send_fakes(packet, fake_payload)
                 self._schedule(
                     self.cfg.fake_split_delay_s,
                     lambda: self._send_pair(
@@ -1169,20 +1166,66 @@ class DpiBypass:
             except Exception:
                 pass
 
-    def _send_fakes(self, packet, fake_payload):
-        """Отправляет N фейковых пакетов с низким TTL."""
+    def _send_fakes(self, packet, payload, host_off, hostname) -> bool:
+        """Отправляет N фейковых пакетов с РАЗНЫМИ фейковыми SNI и низким TTL.
+
+        Возвращает True, если хотя бы один фейк был отправлен.
+        False — если SNI слишком короткий и подменить его не удалось
+        (тогда вызывающий код откатится на обычный split без фейка).
+        """
+
         repeats = max(1, int(self.cfg.fake_repeats))
+        n = len(hostname)
+        if n == 0:
+            return False
+
+        # Клонируем пакет ОДИН раз и переиспользуем: payload-байты каждый раз
+        # имеют ту же длину, а checksum пересчитывается внутри _send_with_checksum
+        fake = self._clone_packet(packet)
+        if fake.ipv4 is not None:
+            fake.ipv4.ttl = self.cfg.fake_ttl
+        elif fake.ipv6 is not None:
+            fake.ipv6.hop_limit = self.cfg.fake_ttl
+
+        seen: set[bytes] = set()
+        fallback = None
+        sent = 0
+
         for _ in range(repeats):
-            fake = self._clone_packet(packet)
+            fake_payload = None
+            # Пробуем до 8 раз получить SNI, ещё не использованный в этом пакете.
+            for _attempt in range(12):
+                cand = self._make_fake(payload, host_off, hostname,
+                                self.cfg.fake_sni_tld)
+                if cand is None:
+                    break  # SNI слишком короткий
+                sni = cand[host_off:host_off + n]
+                if sni not in seen:
+                    seen.add(sni)
+                    fake_payload = cand
+                    break
+
+            if fake_payload is None:
+                # Не смогли получить уникальный — берём любой валидный (дубликат).
+                if fallback is None:
+                    fallback = self._make_fake(payload, host_off, hostname,
+                                        self.cfg.fake_sni_tld)
+                if fallback is None:
+                    return sent > 0
+                fake_payload = fallback
+
             fake.payload = fake_payload
-            if fake.ipv4 is not None:
-                fake.ipv4.ttl = self.cfg.fake_ttl
-            elif fake.ipv6 is not None:
-                fake.ipv6.hop_limit = self.cfg.fake_ttl
+
             if self.cfg.fake_badsum:
                 self._send_badsum(fake)
             else:
                 self._send_with_checksum(fake)
+            sent += 1
+
+            if sent > 1:
+                self.log(f"fakes: {sent} шт., уникальных SNI: {len(seen)}")
+
+        return sent > 0
 
     @staticmethod
     def _fake_sni(n, tld, exclude=None):
