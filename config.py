@@ -204,6 +204,12 @@ AUTO_TEST_MODES = [
     "fake+disorder"
 ]
 
+# Диапазон TTL фейка, который перебирает авто-подбор (для fake-режимов)
+AUTO_TEST_TTLS = (2, 3, 4, 5, 6, 7, 8)
+# Сколько попыток сгенерировать уникальный SNI для одного фейка.
+FAKE_SNI_UNIQUE_ATTEMPTS = 12
+
+
 AUTO_TEST_HOST = "youtube.com"   # Сайт, на котором тестируем соединение
 AUTO_TEST_CDN_DOMAINS = ["googlevideo.com", "youtubei.googleapis.com", "ytimg.com", "ggpht.com"]
 AUTO_TEST_CRITICAL_HOSTS = ["youtube.com", "www.youtube.com"]
@@ -253,55 +259,103 @@ DNS_CHECK_DOMAINS = (
 
 # Популярные домены для маскировки фейковых SNI.
 _FAKE_POPULAR = (
-    # 5–7 символов
+    # 5–6 символов
     b"ya.ru",
-    b"vk.com",
+    b"rzd.ru",
+    b"ntv.ru",
+    b"max.ru",
+    b"psb.ru",
     b"ok.ru",
+    b"vk.com",
+    b"mts.ru",
+    b"vtb.ru",
+    b"ria.ru",
+    b"rbc.ru",
+    b"mos.ru",
+    # 7–8
+    b"mail.ru",
+    b"ozon.ru",
+    b"dzen.ru",
+    b"sber.ru",
+    b"2gis.ru",
+    b"tass.ru",
+    b"kion.ru",
+    b"wink.ru",
+    b"avito.ru",
+    b"lenta.ru",
+    b"tele2.ru",
     b"ibm.com",
     b"amd.com",
-    b"mail.ru",
-    # 8–9
-    b"pypi.org",
     b"sony.com",
-    b"apple.com",
+    b"pypi.org",
+    # 9–10
     b"yandex.ru",
-    b"steam.com",
-    b"twitch.tv",
-    b"adobe.com",
+    b"rutube.ru",
+    b"gazeta.ru",
+    b"apple.com",
     b"intel.com",
+    b"adobe.com",
     b"opera.com",
-    # 10–11
-    b"google.com",
-    b"amazon.com",
-    b"github.com",
-    b"reddit.com",
-    b"oracle.com",
-    b"nvidia.com",
-    b"ubuntu.com",
+    b"tinkoff.ru",
+    b"beeline.ru",
+    b"megafon.ru",
+    b"rustore.ru",
+    b"vkvideo.ru",
+    b"rambler.ru",
+    b"yandex.com",
+    b"yandex.net",
     b"python.org",
+    b"ubuntu.com",
     b"debian.org",
-    b"chrome.com",
+    b"nvidia.com",
     b"huawei.com",
     b"xiaomi.com",
-    b"discord.com",
-    b"youtube.com",
-    b"twitter.com",
-    b"netflix.com",
-    b"spotify.com",
-    b"dropbox.com",
+    # 11–12
+    b"sberbank.ru",
+    b"kinopoisk.ru",
+    b"sportbox.ru",
+    b"firefox.com",
+    b"igromania.ru",
+    b"aviasales.ru",
+    b"yaplakal.com",
+    b"nalog.gov.ru",
+    b"kaspersky.ru",
     b"mozilla.org",
-    b"gstatic.com",
-    # 12–14
-    b"facebook.com",
-    b"linkedin.com",
-    b"instagram.com",
+    b"gosuslugi.ru",
+    # 13–14
+    b"wildberries.ru",
+    b"yandexcloud.ru",
     b"microsoft.com",
+    b"kaspersky.com",
+    b"rostelecom.ru",
+    b"raiffeisen.ru",
+    b"gazprombank.ru",
     b"cloudflare.com",
     b"cloudfront.net",
-    b"amazonaws.com",
-    b"googleapis.com",
-    b"wikipedia.org",
-    b"wikimedia.org",
+    # 15 символов
+    b"yandexmarket.ru",    
+    b"yandexrealty.ru",     
+    b"yandextravel.ru",     
+    b"yandexafisha.ru",     
+    b"sberbusiness.ru",     
+    b"kazanexpress.ru",     
+    b"minzdrav.gov.ru",     
+    b"minstroy.gov.ru",     
+    b"rosguard.gov.ru",     
+    b"music.yandex.ru",     
+    b"video.yandex.ru",     
+    b"money.yandex.ru",     
+    b"apps.rustore.ru",     
+    b"yandexcloud.com",     
+    b"wildberries.com",     
+    # 16–17
+    b"steampowered.com",
+    b"market.yandex.ru",   
+    b"travel.yandex.ru",    
+    b"realty.yandex.ru",    
+    b"transport.gov.ru",
+    b"vseinstrumenti.ru",
+    b"stackoverflow.com",    
     b"windowsupdate.com",
 )
 

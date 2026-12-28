@@ -23,6 +23,7 @@ from config import (
     CRLF,
     CRLFCRLF,
     DOT_BYTE,
+    FAKE_SNI_UNIQUE_ATTEMPTS,
     HOST_HEADER,
     HOST_PORT_SEP,
     HTTP_HEADER_MAX_SCAN,
@@ -1195,7 +1196,7 @@ class DpiBypass:
         for _ in range(repeats):
             fake_payload = None
             # Пробуем до 8 раз получить SNI, ещё не использованный в этом пакете.
-            for _attempt in range(12):
+            for _attempt in range(FAKE_SNI_UNIQUE_ATTEMPTS):
                 cand = self._make_fake(payload, host_off, hostname,
                                 self.cfg.fake_sni_tld)
                 if cand is None:
@@ -1327,7 +1328,7 @@ class DpiBypass:
             p3 = self._clone_packet(packet)
             p3.payload = third
             p3.tcp.seq_num = (seq + mid2) & SEQ_MASK
-            p3.tcp.psh = True
+            p3.tcp.psh = False
             self._send_with_checksum(p3)
             
             p1 = self._clone_packet(packet)
@@ -1340,7 +1341,7 @@ class DpiBypass:
                 p2 = self._clone_packet(packet)
                 p2.payload = second
                 p2.tcp.seq_num = (seq + mid1) & SEQ_MASK
-                p2.tcp.psh = False
+                p2.tcp.psh = True
                 self._send_with_checksum(p2)
                 
             self._schedule(self.cfg.disorder_delay_s, resend_mid)
