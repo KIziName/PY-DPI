@@ -505,6 +505,13 @@ DOMAIN_GROUPS = {
         "yt-video-upload.l.google.com", "jnn-pa.googleapis.com",
         "returnyoutubedislikeapi.com",
     ),
+    "Wikipedia / Wikimedia": (
+        "wikipedia.org", "wikipedia.com", "wikimedia.org", "wikimediafoundation.org",
+        "mediawiki.org", "wiktionary.org", "wikibooks.org", "wikinews.org",
+        "wikiquote.org", "wikisource.org", "wikispecies.org", "wikiversity.org",
+        "wikivoyage.org", "wikidata.org", "wikifunctions.org", "wikimedia.cloud",
+        "w.wiki", "wmflabs.org", "toolforge.org",
+    ),
     "TikTok": (
         "tiktok.com", "tiktokcdn.com", "tiktokv.com", "byteoversea.com",
         "ibytedtos.com", "muscdn.com", "musical.ly", "tik-tokapi.com",

@@ -228,7 +228,13 @@ DEFAULT_DOMAINS = (
     "whatsapp.biz", "threads.com",
     "discord-attachments-uploads-prd.storage.googleapis.com",
     "mangadex.org", "mangapark.net", "mangahub.ru", "bato.to", "manga-chan.me",
+    "wikipedia.org", "wikipedia.com", "wikimedia.org", "wikimediafoundation.org",
+    "mediawiki.org", "wiktionary.org", "wikibooks.org", "wikinews.org",
+    "wikiquote.org", "wikisource.org", "wikispecies.org", "wikiversity.org",
+    "wikivoyage.org", "wikidata.org", "wikifunctions.org", "wikimedia.cloud",
+    "w.wiki", "wmflabs.org", "toolforge.org",
 )
+
 
 # Домены для проверки подмены DNS
 DNS_CHECK_DOMAINS = (
