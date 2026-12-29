@@ -296,7 +296,7 @@ _FAKE_POPULAR = (
 
 # --- Валидация fake-повторов ---
 FAKE_REPEATS_MIN = 1
-FAKE_REPEATS_MAX = 5
+FAKE_REPEATS_MAX = 6
 
 # --- Пути AppData ---
 APPDATA_DIR_NAME = "PY-DPI"
@@ -1969,6 +1969,11 @@ def cmd_start(args):
         log("⚠ TTL > 6: только если и DPI, и сервер далеко. "
             "При близком сервере (CDN, VPN, кэш) фейк долетит "
             "и может сломать соединение.")
+        
+    if cfg.fake_repeats > 3 and args.mode.startswith("fake"):
+        log("⚠ Fake-повторы > 3. Много фейков подряд на одно соединение "
+            "нагружает сеть и делает трафик заметнее для DPI. "
+            "Если обход и так работает — лучше поставить 2–3.")
 
     t = threading.Thread(target=engine.run, daemon=True, name="pydpi-main")
     t.start()

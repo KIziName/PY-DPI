@@ -366,7 +366,7 @@ DOMAIN_REGEX = r'^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$'
 
 # --- Валидация fake-повторов (GUI) ---
 FAKE_REPEATS_MIN = 1
-FAKE_REPEATS_MAX = 5
+FAKE_REPEATS_MAX = 6
 
 # --- Пути AppData (GUI) ---
 APPDATA_DIR_NAME = "PY-DPI"

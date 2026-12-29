@@ -1358,6 +1358,19 @@ class App:
                 return
             repeats = CONFIG.fake_repeats
 
+        # Предупреждение при большом числе Fake-повторов
+        if repeats > 3 and mode.startswith("fake"):
+            ok = messagebox.askyesno(
+                "Много повторов",
+                f"Fake-повторы = {repeats} (> 3).\n\n"
+                "Много фейков подряд на одно соединение нагружает сеть "
+                "и делает трафик заметнее для DPI.\n\n"
+                "Уникальные SNI помогают от дедупликации, но не спасают "
+                "от эвристик, если обход и так работает — лучше поставить 2–3.\n\n"
+                f"Продолжить с Fake-повторами = {repeats}?")
+            if not ok:
+                return
+
         cfg = replace(
             CONFIG,
             fake_ttl=ttl,
