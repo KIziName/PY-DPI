@@ -11,6 +11,7 @@ from collections import deque
 from dataclasses import dataclass
 
 from config import (
+    _FAKE_POPULAR,
     _HTTP_METHOD_MAX_LEN,
     _PAYLOAD_FIRST_BYTES,
     _U16,
@@ -22,6 +23,7 @@ from config import (
     CRLF,
     CRLFCRLF,
     DOT_BYTE,
+    FAKE_SNI_UNIQUE_ATTEMPTS,
     HOST_HEADER,
     HOST_PORT_SEP,
     HTTP_HEADER_MAX_SCAN,
@@ -1139,14 +1141,11 @@ class DpiBypass:
         try:
             # 1. Режимы с фейком (fake+split / fake+disorder)
             if use_fake:
-                fake_payload = self._make_fake(payload, host_off, hostname,
-                                            self.cfg.fake_sni_tld)
-                if fake_payload is None:
+                if not self._send_fakes(packet, payload, host_off, hostname):
                     # Не удалось собрать фейк (слишком короткий SNI)
                     self._send_pair(packet, first, second, seq, split_at, disorder)
                     return
 
-                self._send_fakes(packet, fake_payload)
                 self._schedule(
                     self.cfg.fake_split_delay_s,
                     lambda: self._send_pair(
@@ -1169,36 +1168,116 @@ class DpiBypass:
             except Exception:
                 pass
 
-    def _send_fakes(self, packet, fake_payload):
-        """Отправляет N фейковых пакетов с низким TTL."""
+    def _send_fakes(self, packet, payload, host_off, hostname) -> bool:
+        """Отправляет N фейковых пакетов с РАЗНЫМИ фейковыми SNI и низким TTL.
+
+        Возвращает True, если хотя бы один фейк был отправлен.
+        False — если SNI слишком короткий и подменить его не удалось
+        (тогда вызывающий код откатится на обычный split без фейка).
+        """
+
         repeats = max(1, int(self.cfg.fake_repeats))
+        n = len(hostname)
+        if n == 0:
+            return False
+
+        # Клонируем пакет ОДИН раз и переиспользуем: payload-байты каждый раз
+        # имеют ту же длину, а checksum пересчитывается внутри _send_with_checksum
+        fake = self._clone_packet(packet)
+        if fake.ipv4 is not None:
+            fake.ipv4.ttl = self.cfg.fake_ttl
+        elif fake.ipv6 is not None:
+            fake.ipv6.hop_limit = self.cfg.fake_ttl
+
+        seen: set[bytes] = set()
+        fallback = None
+        sent = 0
+
         for _ in range(repeats):
-            fake = self._clone_packet(packet)
+            fake_payload = None
+            # Пробуем до 8 раз получить SNI, ещё не использованный в этом пакете.
+            for _attempt in range(FAKE_SNI_UNIQUE_ATTEMPTS):
+                cand = self._make_fake(payload, host_off, hostname,
+                                self.cfg.fake_sni_tld)
+                if cand is None:
+                    break  # SNI слишком короткий
+                sni = cand[host_off:host_off + n]
+                if sni not in seen:
+                    seen.add(sni)
+                    fake_payload = cand
+                    break
+
+            if fake_payload is None:
+                # Не смогли получить уникальный — берём любой валидный (дубликат).
+                if fallback is None:
+                    fallback = self._make_fake(payload, host_off, hostname,
+                                        self.cfg.fake_sni_tld)
+                if fallback is None:
+                    return sent > 0
+                fake_payload = fallback
+
             fake.payload = fake_payload
-            if fake.ipv4 is not None:
-                fake.ipv4.ttl = self.cfg.fake_ttl
-            elif fake.ipv6 is not None:
-                fake.ipv6.hop_limit = self.cfg.fake_ttl
+
             if self.cfg.fake_badsum:
                 self._send_badsum(fake)
             else:
                 self._send_with_checksum(fake)
+            sent += 1
+
+        return sent > 0
 
     @staticmethod
     def _fake_sni(n, tld, exclude=None):
-        """Генерирует случайный SNI, гарантируя отсутствие коллизий."""
+        """Генерирует фейковый SNI длины n (подмена реального hostname).
+
+        Порядок подбора:
+        1) точное совпадение длины с популярным доменом;
+        2) случайный поддомен популярного домена (метка >= 2 символов);
+        3) фолбэк: случайная метка + tld.
+        """
+        exclude_l = exclude.lower() if exclude else None
+
+        # 1. Точное совпадение длины
+        exact = [d for d in _FAKE_POPULAR if len(d) == n]
+        if exact:
+            for _ in range(4):
+                d = random.choice(exact)
+                if exclude_l is None or d.lower() != exclude_l:
+                    return d
+
+        # 2. Поддомен популярного домена (метка >= 2 символов)
+        bases = []
+        for d in _FAKE_POPULAR:
+            dl = d.lower()
+            if len(dl) + 3 > n:
+                continue
+            # не использовать реальный домен или его суффикс как базу
+            if exclude_l and (dl == exclude_l or exclude_l.endswith(b"." + dl)):
+                continue
+            bases.append(d)
+
+        if bases:
+            base = random.choice(bases)
+            label_len = n - len(base) - 1
+            first = bytes(random.choice(b"abcdefghijklmnopqrstuvwxyz") for _ in range(1))
+            rest = bytes(random.choices(
+                b"abcdefghijklmnopqrstuvwxyz0123456789",
+                k=label_len - 1,
+            ))
+            result = first + rest + b"." + base
+            if exclude_l is None or result.lower() != exclude_l:
+                return result
+
+        # 3. Фолбэк: случайная метка + tld (diefdvbf.com)
         suffix = b"." + tld
         label_len = n - len(suffix)
         if label_len < 1:
             return None
-        label = bytes(
-            random.choices(b"abcdefghijklmnopqrstuvwxyz", k=label_len)
-        )
+        label = bytes(random.choices(b"abcdefghijklmnopqrstuvwxyz", k=label_len))
         result = label + suffix
-        # Защита от совпадения с реальным доменом (x.com -> x.com)
-        if exclude is not None and result.lower() == exclude.lower():
-            first = label[0:1]
-            new_first = b"a" if first != b"a" else b"b"
+        if exclude_l is not None and result.lower() == exclude_l:
+            first_b = label[0:1]
+            new_first = b"a" if first_b != b"a" else b"b"
             result = new_first + label[1:] + suffix
 
         return result
@@ -1249,7 +1328,7 @@ class DpiBypass:
             p3 = self._clone_packet(packet)
             p3.payload = third
             p3.tcp.seq_num = (seq + mid2) & SEQ_MASK
-            p3.tcp.psh = True
+            p3.tcp.psh = False
             self._send_with_checksum(p3)
             
             p1 = self._clone_packet(packet)
@@ -1262,7 +1341,7 @@ class DpiBypass:
                 p2 = self._clone_packet(packet)
                 p2.payload = second
                 p2.tcp.seq_num = (seq + mid1) & SEQ_MASK
-                p2.tcp.psh = False
+                p2.tcp.psh = True
                 self._send_with_checksum(p2)
                 
             self._schedule(self.cfg.disorder_delay_s, resend_mid)

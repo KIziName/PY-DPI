@@ -26,6 +26,7 @@ from config import (
     AUTO_TEST_MODES,
     AUTO_TEST_SWITCH_DELAY,
     AUTO_TEST_TIMEOUT,
+    AUTO_TEST_TTLS,
     CONFIG,
     DEFAULT_DOMAINS,
     DNS_CHECK_DOMAINS,
@@ -1357,6 +1358,19 @@ class App:
                 return
             repeats = CONFIG.fake_repeats
 
+        # Предупреждение при большом числе Fake-повторов
+        if repeats > 3 and mode.startswith("fake"):
+            ok = messagebox.askyesno(
+                "Много повторов",
+                f"Fake-повторы = {repeats} (> 3).\n\n"
+                "Много фейков подряд на одно соединение нагружает сеть "
+                "и делает трафик заметнее для DPI.\n\n"
+                "Уникальные SNI помогают от дедупликации, но не спасают "
+                "от эвристик, если обход и так работает — лучше поставить 2–3.\n\n"
+                f"Продолжить с Fake-повторами = {repeats}?")
+            if not ok:
+                return
+
         cfg = replace(
             CONFIG,
             fake_ttl=ttl,
@@ -1800,36 +1814,58 @@ class App:
         log("Инициализация драйвера WinDivert...")
         time.sleep(AUTO_TEST_INIT_DELAY)
 
+        ttls_to_test = AUTO_TEST_TTLS
+
         try:
             for mode in modes_to_test:
-                if state["is_closed"]: break
+                if state["is_closed"]:
+                    break
 
-                log(f"\nТестирую режим: {mode}...")
-                engine.mode = mode # МЕНЯЕМ РЕЖИМ НА ЛЕТУ
-                time.sleep(AUTO_TEST_SWITCH_DELAY)
+                engine.mode = mode
+                is_fake = mode.startswith("fake")
+                ttls = ttls_to_test if is_fake else (None,)
 
-                success = True
-                elapsed = 0.0
-
-                for host in AUTO_TEST_CRITICAL_HOSTS:
-                    try:
-                        t0 = time.time()
-                        context = ssl.create_default_context()
-                        with socket.create_connection((host, 443), timeout=AUTO_TEST_TIMEOUT) as sock:  # noqa: SIM117
-                            with context.wrap_socket(sock, server_hostname=host):
-                                elapsed += time.time() - t0
-                    except Exception:
-                        success = False
+                for ttl in ttls:
+                    if state["is_closed"]:
                         break
 
-                if not success:
-                    elapsed = 99.0
+                    if ttl is not None:
+                        engine.cfg = replace(engine.cfg, fake_ttl=ttl)
+                        log(f"\nТестирую: {mode} (TTL={ttl})...")
+                    else:
+                        log(f"\nТестирую: {mode}...")
 
-                if success:
-                    log(f"✅ {mode} работает! (Время: {elapsed:.2f} сек)", "ok")
-                    results[mode] = elapsed
-                else:
-                    log(f"❌ {mode} не сработал.", "err")
+                    time.sleep(AUTO_TEST_SWITCH_DELAY)
+
+                    success = True
+                    elapsed = 0.0
+
+                    for host in AUTO_TEST_CRITICAL_HOSTS:
+                        try:
+                            t0 = time.time()
+                            context = ssl.create_default_context()
+                            with socket.create_connection(  # noqa: SIM117
+                                (host, 443), timeout=AUTO_TEST_TIMEOUT
+                            ) as sock:
+                                with context.wrap_socket(
+                                    sock, server_hostname=host
+                                ):
+                                    elapsed += time.time() - t0
+                        except Exception:
+                            success = False
+                            break
+
+                    if success:
+                        key = (mode, ttl)
+                        log(f"✅ {mode}"
+                            + (f" TTL={ttl}" if ttl is not None else "")
+                            + f" работает! ({elapsed:.2f} сек)", "ok")
+                        results[key] = elapsed
+                        if is_fake:
+                            break  # нашли рабочий TTL — не гоняем остальные
+                    else:
+                        log("❌ не сработал.", "err")
+
         finally:
             engine.stop()
             t.join(timeout=2)
@@ -1843,14 +1879,17 @@ class App:
                 msg = "Не удалось подобрать режим.\nВозможно, нет интернета или включен VPN."
                 win.after(0, lambda: messagebox.showerror("Авто-тест", msg))
             else:
-                best_mode = min(results, key=results.get)
-                best_time = results[best_mode]
+                best_key = min(results, key=results.get)
+                best_mode, best_ttl = best_key
+                best_time = results[best_key]
 
-                log(f"\n🏆 Лучший режим: {best_mode} ({best_time:.2f} сек)", "ok")
+                suffix = f" (TTL={best_ttl})" if best_ttl is not None else ""
+                log(f"\n🏆 Лучший режим: {best_mode}{suffix} ({best_time:.2f} сек)", "ok")
 
-                # Применяем лучший режим в главном окне.
                 def apply_best():
                     self.mode_var.set(best_mode)
+                    if best_ttl is not None:
+                        self.ttl_var.set(str(best_ttl))
                     self._sync_mode_state()
 
                 self.root.after(0, apply_best)

@@ -115,15 +115,13 @@ class TestSendTriple(unittest.TestCase):
         self.bp._send_triple(
             pkt, b"ABCDEFGHIJ", 0, b"a.com", 1000, disorder=True)
 
-        # Сначала 3-я часть (seq+mid2, psh=True)
-        self.assertEqual(self.calls[0], (b"DEFGHIJ", 1003, True))
-        # Потом 1-я часть (seq, psh=False)
+        # Первой уходит 3-я часть — PSH уже НЕ на ней
+        self.assertEqual(self.calls[0], (b"DEFGHIJ", 1003, False))
+        # Второй — 1-я часть
         self.assertEqual(self.calls[1], (b"A", 1000, False))
-
-        # Запланированная 2-я часть
+        # Запланированная 2-я часть — последняя, с PSH=True
         self.bp._schedule.call_args[0][1]()
-        self.assertEqual(self.calls[2], (b"BC", 1001, False))
-
+        self.assertEqual(self.calls[2], (b"BC", 1001, True))
 
 # ─────────────── _send_badsum ───────────────
 
@@ -162,28 +160,31 @@ class TestSendFakes(unittest.TestCase):
         return DpiBypass([], "fake+split", lambda m: None, config=cfg)
 
     def test_repeats_and_ttl(self):
-        """3 повтора → 3 пакета, у каждого ttl=5."""
         bp = self._make_bp(ttl=5, repeats=3, badsum=False)
         bp._send_with_checksum = MagicMock()
         bp._clone_packet = MagicMock(side_effect=lambda p: _make_pkt(ipv4=MagicMock()))
 
+        hostname = b"example.com"
+        host_off = 4
+        payload = b"XXXX" + hostname + b"YYYY"
         pkt = _make_pkt(ipv4=MagicMock())
-        bp._send_fakes(pkt, b"fake.example.com")
+        bp._send_fakes(pkt, payload, host_off, hostname)
 
         self.assertEqual(bp._send_with_checksum.call_count, 3)
         for call in bp._send_with_checksum.call_args_list:
-            fake = call[0][0]
-            self.assertEqual(fake.ipv4.ttl, 5)
+            self.assertEqual(call[0][0].ipv4.ttl, 5)
 
     def test_badsum_path(self):
-        """Если fake_badsum=True → вызывается _send_badsum, а не _send_with_checksum."""
         bp = self._make_bp(ttl=3, repeats=2, badsum=True)
         bp._send_badsum = MagicMock()
         bp._send_with_checksum = MagicMock()
         bp._clone_packet = MagicMock(side_effect=lambda p: _make_pkt(ipv4=MagicMock()))
 
+        hostname = b"example.com"
+        host_off = 4
+        payload = b"XXXX" + hostname + b"YYYY"
         pkt = _make_pkt(ipv4=MagicMock())
-        bp._send_fakes(pkt, b"fake.example.com")
+        bp._send_fakes(pkt, payload, host_off, hostname)
 
         self.assertEqual(bp._send_badsum.call_count, 2)
         bp._send_with_checksum.assert_not_called()

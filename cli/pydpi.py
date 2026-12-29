@@ -42,7 +42,7 @@ except ImportError:
 
 
 APP_TITLE = "PY-DPI"
-APP_VERSION = "V1.5.5-CLI"
+APP_VERSION = "V1.5.6-CLI"
 PORT_HTTP = 80
 PORT_HTTPS = 443
 
@@ -228,7 +228,13 @@ DEFAULT_DOMAINS = (
     "whatsapp.biz", "threads.com",
     "discord-attachments-uploads-prd.storage.googleapis.com",
     "mangadex.org", "mangapark.net", "mangahub.ru", "bato.to", "manga-chan.me",
+    "wikipedia.org", "wikipedia.com", "wikimedia.org", "wikimediafoundation.org",
+    "mediawiki.org", "wiktionary.org", "wikibooks.org", "wikinews.org",
+    "wikiquote.org", "wikisource.org", "wikispecies.org", "wikiversity.org",
+    "wikivoyage.org", "wikidata.org", "wikifunctions.org", "wikimedia.cloud",
+    "w.wiki", "wmflabs.org", "toolforge.org",
 )
+
 
 # Домены для проверки подмены DNS
 DNS_CHECK_DOMAINS = (
@@ -246,9 +252,51 @@ DNS_CHECK_DOMAINS = (
     "github.com",
 )
 
+# Диапазон TTL фейка, который перебирает авто-подбор 
+AUTO_TEST_TTLS = (2, 3, 4, 5, 6, 7, 8)
+
+# Сколько попыток сгенерировать уникальный SNI для одного фейка
+FAKE_SNI_UNIQUE_ATTEMPTS = 12
+
+# Популярные домены для маскировки фейковых SNI
+_FAKE_POPULAR = (
+    # 5–6 символов
+    b"ya.ru", b"rzd.ru", b"ntv.ru", b"max.ru", b"psb.ru", b"ok.ru",
+    b"vk.com", b"mts.ru", b"vtb.ru", b"ria.ru", b"rbc.ru", b"mos.ru",
+    # 7–8
+    b"mail.ru", b"ozon.ru", b"dzen.ru", b"sber.ru", b"2gis.ru", b"tass.ru",
+    b"kion.ru", b"wink.ru", b"avito.ru", b"lenta.ru", b"tele2.ru",
+    b"ibm.com", b"amd.com", b"sony.com", b"pypi.org",
+    # 9–10
+    b"yandex.ru", b"rutube.ru", b"gazeta.ru", b"apple.com", b"intel.com",
+    b"adobe.com", b"opera.com", b"tinkoff.ru", b"beeline.ru", b"megafon.ru",
+    b"rustore.ru", b"vkvideo.ru", b"rambler.ru", b"yandex.com", b"yandex.net",
+    b"python.org", b"ubuntu.com", b"debian.org", b"nvidia.com",
+    b"huawei.com", b"xiaomi.com",
+    # 11–12
+    b"sberbank.ru", b"kinopoisk.ru", b"sportbox.ru", b"firefox.com",
+    b"igromania.ru", b"aviasales.ru", b"yaplakal.com", b"nalog.gov.ru",
+    b"kaspersky.ru", b"mozilla.org", b"gosuslugi.ru",
+    # 13–14
+    b"wildberries.ru", b"yandexcloud.ru", b"microsoft.com", b"kaspersky.com",
+    b"rostelecom.ru", b"raiffeisen.ru", b"gazprombank.ru",
+    b"cloudflare.com", b"cloudfront.net",
+    # 15 символов
+    b"yandexmarket.ru", b"yandexrealty.ru", b"yandextravel.ru",
+    b"yandexafisha.ru", b"sberbusiness.ru", b"kazanexpress.ru",
+    b"minzdrav.gov.ru", b"minstroy.gov.ru", b"rosguard.gov.ru",
+    b"music.yandex.ru", b"video.yandex.ru", b"money.yandex.ru",
+    b"apps.rustore.ru", b"yandexcloud.com", b"wildberries.com",
+    # 16–17
+    b"steampowered.com", b"market.yandex.ru", b"travel.yandex.ru",
+    b"realty.yandex.ru", b"transport.gov.ru", b"vseinstrumenti.ru",
+    b"stackoverflow.com", b"windowsupdate.com",
+)
+
+
 # --- Валидация fake-повторов ---
 FAKE_REPEATS_MIN = 1
-FAKE_REPEATS_MAX = 5
+FAKE_REPEATS_MAX = 6
 
 # --- Пути AppData ---
 APPDATA_DIR_NAME = "PY-DPI"
@@ -1061,12 +1109,9 @@ class DpiBypass:
 
         try:
             if use_fake:
-                fake_payload = self._make_fake(payload, host_off, hostname,
-                            self.cfg.fake_sni_tld)
-                if fake_payload is None:
+                if not self._send_fakes(packet, payload, host_off, hostname):
                     self._send_pair(packet, first, second, seq, split_at, disorder)
                     return
-                self._send_fakes(packet, fake_payload)
                 self._schedule(
                     self.cfg.fake_split_delay_s,
                     lambda: self._send_pair(packet, first, second, seq, split_at, disorder),
@@ -1086,34 +1131,110 @@ class DpiBypass:
             except Exception:
                 pass
 
-    def _send_fakes(self, packet, fake_payload):
+    def _send_fakes(self, packet, payload, host_off, hostname) -> bool:
+        """Отправляет N фейковых пакетов с РАЗНЫМИ фейковыми SNI и низким TTL.
+
+        Возвращает True, если хотя бы один фейк был отправлен.
+        False — если SNI слишком короткий и подменить его не удалось.
+        """
         repeats = max(1, int(self.cfg.fake_repeats))
+        n = len(hostname)
+        if n == 0:
+            return False
+
+        # Клонируем пакет ОДИН раз и переиспользуем
+        fake = self._clone_packet(packet)
+        if fake.ipv4 is not None:
+            fake.ipv4.ttl = self.cfg.fake_ttl
+        elif fake.ipv6 is not None:
+            fake.ipv6.hop_limit = self.cfg.fake_ttl
+
+        seen: set[bytes] = set()
+        fallback = None
+        sent = 0
+
         for _ in range(repeats):
-            fake = self._clone_packet(packet)
+            fake_payload = None
+            for _attempt in range(FAKE_SNI_UNIQUE_ATTEMPTS):
+                cand = self._make_fake(payload, host_off, hostname,
+                                    self.cfg.fake_sni_tld)
+                if cand is None:
+                    break
+                sni = cand[host_off:host_off + n]
+                if sni not in seen:
+                    seen.add(sni)
+                    fake_payload = cand
+                    break
+
+            if fake_payload is None:
+                if fallback is None:
+                    fallback = self._make_fake(payload, host_off, hostname,
+                                            self.cfg.fake_sni_tld)
+                if fallback is None:
+                    return sent > 0
+                fake_payload = fallback
+
             fake.payload = fake_payload
-            if fake.ipv4 is not None:
-                fake.ipv4.ttl = self.cfg.fake_ttl
-            elif fake.ipv6 is not None:
-                fake.ipv6.hop_limit = self.cfg.fake_ttl
-                
+
             if self.cfg.fake_badsum:
                 self._send_badsum(fake)
             else:
                 self._send_with_checksum(fake)
+            sent += 1
+
+        return sent > 0
 
     @staticmethod
     def _fake_sni(n, tld, exclude=None):
+        """Генерирует фейковый SNI длины n (подмена реального hostname).
+
+        Порядок подбора:
+        1) точное совпадение длины с популярным доменом;
+        2) случайный поддомен популярного домена (метка >= 2 символов);
+        3) фолбэк: случайная метка + tld.
+        """
+        exclude_l = exclude.lower() if exclude else None
+
+        # 1. Точное совпадение длины
+        exact = [d for d in _FAKE_POPULAR if len(d) == n]
+        if exact:
+            for _ in range(4):
+                d = random.choice(exact)
+                if exclude_l is None or d.lower() != exclude_l:
+                    return d
+
+        # 2. Поддомен популярного домена (метка >= 2 символов)
+        bases = []
+        for d in _FAKE_POPULAR:
+            dl = d.lower()
+            if len(dl) + 3 > n:
+                continue
+            if exclude_l and (dl == exclude_l or exclude_l.endswith(b"." + dl)):
+                continue
+            bases.append(d)
+
+        if bases:
+            base = random.choice(bases)
+            label_len = n - len(base) - 1
+            first = bytes((random.choice(b"abcdefghijklmnopqrstuvwxyz"),))
+            rest = bytes(random.choices(
+                b"abcdefghijklmnopqrstuvwxyz0123456789",
+                k=label_len - 1,
+            ))
+            result = first + rest + b"." + base
+            if exclude_l is None or result.lower() != exclude_l:
+                return result
+
+        # 3. Фолбэк: случайная метка + tld
         suffix = b"." + tld
         label_len = n - len(suffix)
         if label_len < 1:
             return None
-        label = bytes(
-            random.choices(b"abcdefghijklmnopqrstuvwxyz", k=label_len)
-        )
+        label = bytes(random.choices(b"abcdefghijklmnopqrstuvwxyz", k=label_len))
         result = label + suffix
-        if exclude is not None and result.lower() == exclude.lower():
-            first = label[0:1]
-            new_first = b"a" if first != b"a" else b"b"
+        if exclude_l is not None and result.lower() == exclude_l:
+            first_b = label[0:1]
+            new_first = b"a" if first_b != b"a" else b"b"
             result = new_first + label[1:] + suffix
 
         return result
@@ -1156,7 +1277,7 @@ class DpiBypass:
             p3 = self._clone_packet(packet)
             p3.payload = third
             p3.tcp.seq_num = (seq + mid2) & SEQ_MASK
-            p3.tcp.psh = True
+            p3.tcp.psh = False
             self._send_with_checksum(p3)
             
             p1 = self._clone_packet(packet)
@@ -1169,7 +1290,7 @@ class DpiBypass:
                 p2 = self._clone_packet(packet)
                 p2.payload = second
                 p2.tcp.seq_num = (seq + mid1) & SEQ_MASK
-                p2.tcp.psh = False
+                p2.tcp.psh = True
                 self._send_with_checksum(p2)
                 
             self._schedule(self.cfg.disorder_delay_s, resend_mid)
@@ -1686,10 +1807,10 @@ def cmd_diagnose(_args):
 
 
 def cmd_auto(args):
-    """Авто-подбор режима (как в GUI)"""
+    """Авто-подбор режима (как в GUI) с перебором TTL для fake-режимов"""
     import socket
     import ssl
-    
+
     if pydivert is None:
         print("!! pydivert не установлен")
         return 2
@@ -1705,45 +1826,67 @@ def cmd_auto(args):
     target_host = AUTO_TEST_HOST
     test_domains = [AUTO_TEST_HOST] + AUTO_TEST_CDN_DOMAINS
     critical_hosts = AUTO_TEST_CRITICAL_HOSTS
-    
+
     cfg = DpiConfig()
     start_mode = modes[0]
-    engine = DpiBypass(domains=test_domains, mode=start_mode, log_cb=lambda x: None, config=cfg)
-    
+    engine = DpiBypass(
+        domains=test_domains,
+        mode=start_mode,
+        log_cb=lambda x: None,
+        config=cfg,
+    )
+
     t = threading.Thread(target=engine.run, daemon=True)
     t.start()
-    
+
     try:
         print("Инициализация драйвера WinDivert...")
         time.sleep(AUTO_TEST_INIT_DELAY)
-        
+
         for mode in modes:
-            print(f"Тестирую режим: {mode}...")
             engine.mode = mode
-            time.sleep(AUTO_TEST_SWITCH_DELAY)
-            
-            success = True
-            elapsed = 0.0
-            
-            for host in critical_hosts:
-                try:
-                    t0 = time.time()
-                    context = ssl.create_default_context()
-                    with socket.create_connection((host, 443), timeout=AUTO_TEST_TIMEOUT) as sock:
-                        with context.wrap_socket(sock, server_hostname=host):
-                            elapsed += time.time() - t0
-                except Exception:
-                    success = False
-                    break
-            
-            if not success:
-                elapsed = 99.0
-            
-            if success:
-                print(f"✅ {mode} работает! (Время: {elapsed:.2f} сек)")
-                results[mode] = elapsed
-            else:
-                print(f"❌ {mode} не сработал.")
+            is_fake = mode.startswith("fake")
+            ttls = AUTO_TEST_TTLS if is_fake else (None,)
+
+            for ttl in ttls:
+                if ttl is not None:
+                    engine.cfg = replace(engine.cfg, fake_ttl=ttl)
+                    print(f"\nТестирую: {mode} (TTL={ttl})...")
+                else:
+                    print(f"\nТестирую: {mode}...")
+
+                time.sleep(AUTO_TEST_SWITCH_DELAY)
+
+                success = True
+                elapsed = 0.0
+
+                for host in critical_hosts:
+                    try:
+                        t0 = time.time()
+                        context = ssl.create_default_context()
+                        with socket.create_connection(  # noqa: SIM117
+                            (host, 443), timeout=AUTO_TEST_TIMEOUT
+                        ) as sock:
+                            with context.wrap_socket(
+                                sock, server_hostname=host
+                            ):
+                                elapsed += time.time() - t0
+                    except Exception:
+                        success = False
+                        break
+
+                if success:
+                    key = (mode, ttl)
+                    print(
+                        f"✅ {mode}"
+                        + (f" TTL={ttl}" if ttl is not None else "")
+                        + f" работает! (Время: {elapsed:.2f} сек)"
+                    )
+                    results[key] = elapsed
+                    if is_fake:
+                        break  # нашли рабочий TTL — не гоняем остальные
+                else:
+                    print("❌ не сработал.")
     finally:
         engine.stop()
         t.join(timeout=2)
@@ -1751,16 +1894,23 @@ def cmd_auto(args):
     if t.is_alive():
         print("⚠ Движок не завершился за отведённое время.")
         return 1
-        
+
     if not results:
         print("\n⚠ Ни один режим не смог подключиться.")
         print("Возможно, нет интернета или включен VPN.")
     else:
-        best_mode = min(results, key=results.get)
-        best_time = results[best_mode]
-        print(f"\n🏆 Лучший режим: {best_mode} ({best_time:.2f} сек)")
-        print(f"Используйте его: pydpi.py start --mode {best_mode}")
-        
+        best_key = min(results, key=results.get)
+        best_mode, best_ttl = best_key
+        best_time = results[best_key]
+
+        suffix = f" (TTL={best_ttl})" if best_ttl is not None else ""
+        print(f"\n🏆 Лучший режим: {best_mode}{suffix} ({best_time:.2f} сек)")
+
+        cmd_str = f"pydpi.py start --mode {best_mode}"
+        if best_ttl is not None:
+            cmd_str += f" --ttl {best_ttl}"
+        print(f"Используйте его: {cmd_str}")
+
     return 0
 
 
@@ -1819,6 +1969,11 @@ def cmd_start(args):
         log("⚠ TTL > 6: только если и DPI, и сервер далеко. "
             "При близком сервере (CDN, VPN, кэш) фейк долетит "
             "и может сломать соединение.")
+        
+    if cfg.fake_repeats > 3 and args.mode.startswith("fake"):
+        log("⚠ Fake-повторы > 3. Много фейков подряд на одно соединение "
+            "нагружает сеть и делает трафик заметнее для DPI. "
+            "Если обход и так работает — лучше поставить 2–3.")
 
     t = threading.Thread(target=engine.run, daemon=True, name="pydpi-main")
     t.start()

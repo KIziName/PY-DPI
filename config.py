@@ -4,7 +4,7 @@ from dataclasses import dataclass
 # --- Информация о приложении ---
 APP_TITLE = "PY-DPI"
 APP_AUTHOR = "KiziName"
-APP_VERSION = "V1.5.5"
+APP_VERSION = "V1.5.6"
 APP_GITHUB = "https://github.com/KIziName/PY-DPI"
 
 # --- Тексты для окна с ошибкой прав администратора ---
@@ -204,6 +204,12 @@ AUTO_TEST_MODES = [
     "fake+disorder"
 ]
 
+# Диапазон TTL фейка, который перебирает авто-подбор (для fake-режимов)
+AUTO_TEST_TTLS = (2, 3, 4, 5, 6, 7, 8)
+# Сколько попыток сгенерировать уникальный SNI для одного фейка.
+FAKE_SNI_UNIQUE_ATTEMPTS = 12
+
+
 AUTO_TEST_HOST = "youtube.com"   # Сайт, на котором тестируем соединение
 AUTO_TEST_CDN_DOMAINS = ["googlevideo.com", "youtubei.googleapis.com", "ytimg.com", "ggpht.com"]
 AUTO_TEST_CRITICAL_HOSTS = ["youtube.com", "www.youtube.com"]
@@ -251,6 +257,108 @@ DNS_CHECK_DOMAINS = (
     "github.com",
 )
 
+# Популярные домены для маскировки фейковых SNI.
+_FAKE_POPULAR = (
+    # 5–6 символов
+    b"ya.ru",
+    b"rzd.ru",
+    b"ntv.ru",
+    b"max.ru",
+    b"psb.ru",
+    b"ok.ru",
+    b"vk.com",
+    b"mts.ru",
+    b"vtb.ru",
+    b"ria.ru",
+    b"rbc.ru",
+    b"mos.ru",
+    # 7–8
+    b"mail.ru",
+    b"ozon.ru",
+    b"dzen.ru",
+    b"sber.ru",
+    b"2gis.ru",
+    b"tass.ru",
+    b"kion.ru",
+    b"wink.ru",
+    b"avito.ru",
+    b"lenta.ru",
+    b"tele2.ru",
+    b"ibm.com",
+    b"amd.com",
+    b"sony.com",
+    b"pypi.org",
+    # 9–10
+    b"yandex.ru",
+    b"rutube.ru",
+    b"gazeta.ru",
+    b"apple.com",
+    b"intel.com",
+    b"adobe.com",
+    b"opera.com",
+    b"tinkoff.ru",
+    b"beeline.ru",
+    b"megafon.ru",
+    b"rustore.ru",
+    b"vkvideo.ru",
+    b"rambler.ru",
+    b"yandex.com",
+    b"yandex.net",
+    b"python.org",
+    b"ubuntu.com",
+    b"debian.org",
+    b"nvidia.com",
+    b"huawei.com",
+    b"xiaomi.com",
+    # 11–12
+    b"sberbank.ru",
+    b"kinopoisk.ru",
+    b"sportbox.ru",
+    b"firefox.com",
+    b"igromania.ru",
+    b"aviasales.ru",
+    b"yaplakal.com",
+    b"nalog.gov.ru",
+    b"kaspersky.ru",
+    b"mozilla.org",
+    b"gosuslugi.ru",
+    # 13–14
+    b"wildberries.ru",
+    b"yandexcloud.ru",
+    b"microsoft.com",
+    b"kaspersky.com",
+    b"rostelecom.ru",
+    b"raiffeisen.ru",
+    b"gazprombank.ru",
+    b"cloudflare.com",
+    b"cloudfront.net",
+    # 15 символов
+    b"yandexmarket.ru",    
+    b"yandexrealty.ru",     
+    b"yandextravel.ru",     
+    b"yandexafisha.ru",     
+    b"sberbusiness.ru",     
+    b"kazanexpress.ru",     
+    b"minzdrav.gov.ru",     
+    b"minstroy.gov.ru",     
+    b"rosguard.gov.ru",     
+    b"music.yandex.ru",     
+    b"video.yandex.ru",     
+    b"money.yandex.ru",     
+    b"apps.rustore.ru",     
+    b"yandexcloud.com",     
+    b"wildberries.com",     
+    # 16–17
+    b"steampowered.com",
+    b"market.yandex.ru",   
+    b"travel.yandex.ru",    
+    b"realty.yandex.ru",    
+    b"transport.gov.ru",
+    b"vseinstrumenti.ru",
+    b"stackoverflow.com",    
+    b"windowsupdate.com",
+)
+
 # --- Валидация доменов (GUI) ---
 DOMAIN_MAX_LEN = 253
 DOMAIN_MIN_LEN = 4
@@ -258,7 +366,7 @@ DOMAIN_REGEX = r'^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$'
 
 # --- Валидация fake-повторов (GUI) ---
 FAKE_REPEATS_MIN = 1
-FAKE_REPEATS_MAX = 5
+FAKE_REPEATS_MAX = 6
 
 # --- Пути AppData (GUI) ---
 APPDATA_DIR_NAME = "PY-DPI"
@@ -396,6 +504,13 @@ DOMAIN_GROUPS = {
         "youtubeembeddedplayer.googleapis.com", "youtube-ui.l.google.com",
         "yt-video-upload.l.google.com", "jnn-pa.googleapis.com",
         "returnyoutubedislikeapi.com",
+    ),
+    "Wikipedia / Wikimedia": (
+        "wikipedia.org", "wikipedia.com", "wikimedia.org", "wikimediafoundation.org",
+        "mediawiki.org", "wiktionary.org", "wikibooks.org", "wikinews.org",
+        "wikiquote.org", "wikisource.org", "wikispecies.org", "wikiversity.org",
+        "wikivoyage.org", "wikidata.org", "wikifunctions.org", "wikimedia.cloud",
+        "w.wiki", "wmflabs.org", "toolforge.org",
     ),
     "TikTok": (
         "tiktok.com", "tiktokcdn.com", "tiktokv.com", "byteoversea.com",
