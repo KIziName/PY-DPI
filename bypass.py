@@ -1146,8 +1146,14 @@ class DpiBypass:
                     self._send_pair(packet, first, second, seq, split_at, disorder)
                     return
 
+                # Реальный split/disorder — после последнего фейка + пауза.
+                # Учитываем максимально возможный суммарный jitter.
+                repeats = max(1, int(self.cfg.fake_repeats))
+                total_jitter = max(0, repeats - 1) * self.cfg.fake_jitter_max_s
+                total_delay = total_jitter + self.cfg.fake_split_delay_s
+
                 self._schedule(
-                    self.cfg.fake_split_delay_s,
+                    total_delay,
                     lambda: self._send_pair(
                         packet, first, second, seq, split_at, disorder),
                 )
@@ -1169,38 +1175,36 @@ class DpiBypass:
                 pass
 
     def _send_fakes(self, packet, payload, host_off, hostname) -> bool:
-        """Отправляет N фейковых пакетов с РАЗНЫМИ фейковыми SNI и низким TTL.
+        """Готовит и ПЛАНИРУЕТ отправку N фейков с разными SNI и jitter.
 
-        Возвращает True, если хотя бы один фейк был отправлен.
-        False — если SNI слишком короткий и подменить его не удалось
-        (тогда вызывающий код откатится на обычный split без фейка).
+        Возвращает True, если хотя бы один фейк будет отправлен
+        (синхронная проверка — нужна для fallback в _fragment_and_send).
+        Сама отправка идёт асинхронно через _schedule.
         """
-
         repeats = max(1, int(self.cfg.fake_repeats))
         n = len(hostname)
         if n == 0:
             return False
 
-        # Клонируем пакет ОДИН раз и переиспользуем: payload-байты каждый раз
-        # имеют ту же длину, а checksum пересчитывается внутри _send_with_checksum
+        # Клонируем пакет ОДИН раз
         fake = self._clone_packet(packet)
         if fake.ipv4 is not None:
             fake.ipv4.ttl = self.cfg.fake_ttl
         elif fake.ipv6 is not None:
             fake.ipv6.hop_limit = self.cfg.fake_ttl
 
+        # Заранее генерируем ВСЕ payload'ы (синхронно, быстро)
         seen: set[bytes] = set()
+        fake_payloads: list[bytes] = []
         fallback = None
-        sent = 0
 
         for _ in range(repeats):
             fake_payload = None
-            # Пробуем до 8 раз получить SNI, ещё не использованный в этом пакете.
             for _attempt in range(FAKE_SNI_UNIQUE_ATTEMPTS):
                 cand = self._make_fake(payload, host_off, hostname,
-                                self.cfg.fake_sni_tld)
+                                    self.cfg.fake_sni_tld)
                 if cand is None:
-                    break  # SNI слишком короткий
+                    break
                 sni = cand[host_off:host_off + n]
                 if sni not in seen:
                     seen.add(sni)
@@ -1208,23 +1212,38 @@ class DpiBypass:
                     break
 
             if fake_payload is None:
-                # Не смогли получить уникальный — берём любой валидный (дубликат).
                 if fallback is None:
                     fallback = self._make_fake(payload, host_off, hostname,
-                                        self.cfg.fake_sni_tld)
+                                            self.cfg.fake_sni_tld)
                 if fallback is None:
-                    return sent > 0
+                    break  # больше фейков не собрать
                 fake_payload = fallback
 
-            fake.payload = fake_payload
+            fake_payloads.append(fake_payload)
 
+        if not fake_payloads:
+            return False
+
+        # Отправка цепочкой с jitter через _schedule
+        def _send_next(idx: int) -> None:
+            if idx >= len(fake_payloads):
+                return
+
+            fake.payload = fake_payloads[idx]
             if self.cfg.fake_badsum:
                 self._send_badsum(fake)
             else:
                 self._send_with_checksum(fake)
-            sent += 1
 
-        return sent > 0
+            if idx + 1 < len(fake_payloads):
+                jitter = random.uniform(
+                    self.cfg.fake_jitter_min_s,
+                    self.cfg.fake_jitter_max_s,
+                )
+                self._schedule(jitter, lambda: _send_next(idx + 1))
+
+        _send_next(0)  # первый фейк — сразу
+        return True
 
     @staticmethod
     def _fake_sni(n, tld, exclude=None):

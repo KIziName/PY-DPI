@@ -164,7 +164,10 @@ class DpiConfig:
     fake_ttl: int = 3
     fake_repeats: int = 1
     fake_badsum: bool = True
+    fake_jitter_min_s: float = 0.001
+    fake_jitter_max_s: float = 0.003
     split_pos: str = "midsld"
+
 
     test_duration_s: int = 5 # Длительность теста WinDivert
 
